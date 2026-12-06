@@ -29,6 +29,9 @@ dev = [
     "mypy>=1.13.0",
     "bandit[toml]>=1.8.0",
     "types-PyYAML>=6.0.12",
+    "xenon>=0.9.3",
+    "pip-audit>=2.10.1",
+    "commitizen>=4.20.1",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -61,3 +64,8 @@ warn_unused_ignores = true
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = ["B101"]
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version = "1.1.0"
+tag_format = "v$version"

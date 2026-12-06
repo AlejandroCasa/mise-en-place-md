@@ -1,4 +1,4 @@
-.PHONY: install dev dev-pg test check docker
+.PHONY: install dev dev-pg test check check-container docker
 
 install:
 	uv sync --frozen
@@ -16,15 +16,25 @@ test:
 	node --test tests/frontend/frontend.test.mjs
 
 check:
-	python3 /mnt/c/Users/acasa/.gemini/config/skills/quality-gate-and-commit/scripts/verify_repo_standard.py .
+	test ! -f /mnt/c/Users/acasa/.gemini/config/skills/quality-gate-and-commit/scripts/verify_repo_standard.py || python3 /mnt/c/Users/acasa/.gemini/config/skills/quality-gate-and-commit/scripts/verify_repo_standard.py .
 	uv lock --check
 	uv run ruff check .
 	uv run ruff format --check .
-	uv run mypy --strict app tests
+	uv run mypy --strict app tests scripts
+	uv run xenon --max-absolute B --max-modules A --max-average A app/
 	uv run bandit -c pyproject.toml -r app/
+	uvx semgrep scan --config p/python --config p/owasp-top-ten --error app/
+	uv run pip-audit
 	gitleaks detect --no-banner
+	zizmor .github/workflows/
+	conftest test Dockerfile --policy policy/docker.rego
 	uv run pytest --cov-fail-under=85
 	node --test tests/frontend/frontend.test.mjs
+
+check-container:
+	docker build -t mise-en-place-md:ci .
+	conftest test Dockerfile --policy policy/docker.rego
+	trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 mise-en-place-md:ci
 
 docker:
 	docker compose up --build -d

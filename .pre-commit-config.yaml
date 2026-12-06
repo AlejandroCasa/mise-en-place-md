@@ -1,0 +1,97 @@
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+      - id: check-merge-conflict
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.24.2
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: commitizen
+        name: commitizen (Conventional Commits)
+        entry: uv run --no-sync cz check --commit-msg-file
+        language: system
+        stages: [commit-msg]
+
+      - id: uv-lock-check
+        name: uv lock --check (Lockfile Parity)
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+
+      - id: ruff-check
+        name: ruff check (Fast Linter)
+        entry: uv run --no-sync ruff check .
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: ruff-format
+        name: ruff format --check (Formatter)
+        entry: uv run --no-sync ruff format --check .
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: mypy-strict
+        name: mypy --strict (Static Typing)
+        entry: uv run --no-sync mypy --strict app tests scripts
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: xenon
+        name: xenon (Cyclomatic Complexity Gate)
+        entry: uv run --no-sync xenon --max-absolute B --max-modules A --max-average A app/
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: bandit
+        name: bandit (SAST Security)
+        entry: uv run --no-sync bandit -c pyproject.toml -r app/
+        language: system
+        types: [python]
+        pass_filenames: false
+
+      - id: node-frontend-test
+        name: node --test (Frontend ES Modules & XSS Guard)
+        entry: node --test tests/frontend/frontend.test.mjs
+        language: system
+        files: ^(app/static/|tests/frontend/)
+        pass_filenames: false
+
+      - id: conftest-docker
+        name: conftest (OPA/Rego Dockerfile Policy)
+        entry: conftest test Dockerfile --policy policy/docker.rego
+        language: system
+        files: ^(Dockerfile|policy/.*\.rego)$
+        pass_filenames: false
+
+      - id: zizmor-workflows
+        name: zizmor (GitHub Actions Security)
+        entry: zizmor .github/workflows/
+        language: system
+        files: ^\.github/workflows/.*\.ya?ml$
+        pass_filenames: false
+
+      - id: pytest
+        name: pytest (Unit & Integration Suite >=85% Cov)
+        entry: uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=85
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
