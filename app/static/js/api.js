@@ -24,8 +24,17 @@ export async function fetchBootstrapData() {
   };
 }
 
-export async function fetchWineSuggestion(recipeId) {
-  return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/wine-suggestion`);
+export async function fetchWineSuggestion(recipeId, { preferTags = false } = {}) {
+  const qs = preferTags ? "?prefer_tags=true" : "";
+  return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/wine-suggestion${qs}`);
+}
+
+export async function previewWineSuggestion(payload) {
+  return fetch("/api/wine-suggestion/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function saveRecipePayload(recipe, originalId = null) {
@@ -43,6 +52,22 @@ export async function saveRecipePayload(recipe, originalId = null) {
 export async function deleteRecipeById(recipeId) {
   return fetch(`/api/recipes/${encodeURIComponent(recipeId)}`, {
     method: "DELETE",
+  });
+}
+
+export async function setRecipeTested(recipeId, tested) {
+  return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/tested`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tested: Boolean(tested) }),
+  });
+}
+
+export async function improveTextWithAI(payload) {
+  return fetch("/api/ai/improve-text", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
 }
 

@@ -130,6 +130,10 @@ class Recipe(BaseModel):
         default=False,
         description="Si es una sub-receta / elaboración base (fondo, salsa madre, masa, aceite)",
     )
+    tested: bool = Field(
+        default=False,
+        description="Si la receta ya ha sido cocinada y probada por el chef",
+    )
     difficulty: int = Field(default=3, ge=1, le=5, description="Complejidad técnica de 1 a 5")
     rating: float = Field(default=0.0, ge=0.0, le=5.0, description="Valoración personal de 0 a 5")
     servings: float = Field(default=4.0, gt=0, description="Raciones o unidades base")
@@ -359,3 +363,38 @@ class DishRecipeLinkResponse(BaseModel):
     is_primary: bool
     match_source: str
     confidence: float
+
+
+class RecipeTestedUpdate(BaseModel):
+    """Payload to toggle whether a recipe has been cooked/tested by the chef."""
+
+    tested: bool
+
+
+class ImproveTextRequest(BaseModel):
+    """Payload to improve a culinary text field with Google Gemini."""
+
+    field: Literal["subtitle", "plating_notes", "chef_notes"] = Field(default="subtitle")
+    text: str = Field(default="", max_length=6000)
+    title: str = Field(default="", max_length=300)
+    category: str = Field(default="", max_length=120)
+    techniques: list[str] = Field(default_factory=list)
+    ingredients: list[str] = Field(default_factory=list)
+
+
+class ImproveTextResponse(BaseModel):
+    """Improved culinary prose returned by Google Gemini."""
+
+    improved_text: str
+    model: str
+
+
+class WineSuggestionPreviewRequest(BaseModel):
+    """Unsaved recipe draft payload to recalculate wine pairing live from tags/ingredients."""
+
+    recipe_slug: str = Field(default="")
+    title: str = Field(default="", max_length=300)
+    subtitle: str = Field(default="", max_length=1000)
+    category: str = Field(default="", max_length=120)
+    tags: list[str] = Field(default_factory=list)
+    ingredients: list[str] = Field(default_factory=list)

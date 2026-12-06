@@ -3,7 +3,12 @@
 // ============================================================================
 
 import * as api from "./api.js";
-import { ICONS, RESOLUTION_SOURCE_ES, WINE_TYPE_ES } from "./constants.js";
+import {
+  CANONICAL_TECHNIQUES,
+  ICONS,
+  RESOLUTION_SOURCE_ES,
+  WINE_TYPE_ES,
+} from "./constants.js";
 import {
   checkRecipeEquipmentStatus,
   computeRecipeCostMetrics,
@@ -90,9 +95,15 @@ export function populateFilterDropdowns() {
       .join("");
   utSelect.value = currentUt;
 
-  const techniques = Array.from(
-    new Set(state.allRecipes.flatMap((r) => r.techniques || []).filter(Boolean))
-  ).sort();
+  const recipeTechniques = new Set(
+    state.allRecipes.flatMap((r) => r.techniques || []).filter(Boolean)
+  );
+  const techniques = [
+    ...CANONICAL_TECHNIQUES.filter((t) => recipeTechniques.has(t)),
+    ...Array.from(recipeTechniques)
+      .filter((t) => !CANONICAL_TECHNIQUES.includes(t))
+      .sort(),
+  ];
   techSelect.innerHTML =
     `<option value="">Todas</option>` +
     techniques
@@ -109,6 +120,8 @@ export function readFiltersFromDOM() {
     q: (document.getElementById("filter-search")?.value || "").trim(),
     cookableToday:
       document.getElementById("filter-cookable-today")?.checked || false,
+    testedOnly:
+      document.getElementById("filter-tested-only")?.checked || false,
     ingInclude: document.getElementById("filter-ing-include")?.value || "",
     ingExclude: document.getElementById("filter-ing-exclude")?.value || "",
     category: document.getElementById("filter-category")?.value || "",
@@ -139,6 +152,7 @@ export async function applyFilters() {
   state.hasActiveFilters = Boolean(
     filters.q ||
       filters.cookableToday ||
+      filters.testedOnly ||
       filters.ingInclude ||
       filters.ingExclude ||
       filters.category ||
@@ -216,6 +230,8 @@ export async function resetAllFilters() {
   }
   const cookableEl = document.getElementById("filter-cookable-today");
   if (cookableEl) cookableEl.checked = false;
+  const testedEl = document.getElementById("filter-tested-only");
+  if (testedEl) testedEl.checked = false;
   await applyFilters();
 }
 
@@ -287,6 +303,7 @@ export function renderRecipeList() {
 
               <div class="recipe-item-meta">
                 <div class="recipe-item-tags">
+                  ${r.tested ? `<span class="meta-pill meta-pill-tested" title="Receta probada por mí">✓ Probada</span>` : ""}
                   ${r.is_subrecipe ? `<span class="meta-pill meta-pill-dark">Base</span>` : ""}
                   ${r.scaling_mode === "bakers_pct" ? `<span class="meta-pill">% Pan</span>` : ""}
                   <span>${formatDuration(activeTime)}</span>
@@ -378,7 +395,18 @@ export function renderWineSuggestionSlot(slot, data) {
                 : ""
           }
         </span>
-        <span class="vinum-source-badge">${escapeHtml(sourceEs)} · Banda ${escapeHtml(band)}</span>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span class="vinum-source-badge">${escapeHtml(sourceEs)} · Banda ${escapeHtml(band)}</span>
+          <button
+            type="button"
+            data-action="recalculate-wine-suggestion"
+            data-recipe-id="${escapeHtml(data.recipe_slug)}"
+            class="btn-ai-improve no-print"
+            title="Recalcular maridaje sugerido usando las etiquetas e ingredientes actuales"
+          >
+            ${ICONS.refresh} <span>Recalcular maridaje</span>
+          </button>
+        </div>
       </div>
 
       <div class="vinum-main-grid">
@@ -639,6 +667,16 @@ export function renderRecipeDetail(recipe) {
           </div>
 
           <div class="sheet-actions no-print">
+            <button
+              type="button"
+              data-action="toggle-tested"
+              data-recipe-id="${escapeHtml(recipe.id)}"
+              data-tested="${recipe.tested ? "false" : "true"}"
+              class="btn ${recipe.tested ? "btn-tested-active" : "btn-ghost"} btn-sm"
+              title="${recipe.tested ? "Quitar marca de receta probada" : "Marcar esta receta como ya probada por mí"}"
+            >
+              ${ICONS.check} <span>${recipe.tested ? "Probada" : "Marcar probada"}</span>
+            </button>
             <button type="button" data-action="open-markdown" data-recipe-id="${escapeHtml(recipe.id)}" class="btn btn-ghost btn-sm" title="Ver o editar fuente Markdown + YAML">
               ${ICONS.code} <span>Markdown</span>
             </button>

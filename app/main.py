@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app.ai_text import AIConfigurationError, AIProviderError, improve_culinary_text
 from app.capture import parse_quick_capture_text
 from app.costing import build_recipe_cost_summary
 from app.database import SessionLocal, engine, settings
@@ -22,13 +23,17 @@ from app.models import (
     CellarBottleSummary,
     DishRecipeLinkRequest,
     DishRecipeLinkResponse,
+    ImproveTextRequest,
+    ImproveTextResponse,
     MenuPlanRequest,
     MenuPlanResponse,
     QuickCaptureRequest,
     Recipe,
     RecipeCostSummary,
+    RecipeTestedUpdate,
     RecipeWineSuggestion,
     UtensilCatalogItem,
+    WineSuggestionPreviewRequest,
 )
 from app.observability import RequestContextMiddleware
 from app.repository import RecipeRepository, RecipeSortBy, SubrecipeCycleError, safe_media_filename
@@ -41,6 +46,7 @@ from app.storage import (
     parse_recipe_markdown_text,
     render_recipe_markdown,
 )
+from app.techniques import CANONICAL_TECHNIQUES
 from app.upload_security import process_image_upload
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -70,7 +76,7 @@ app.add_middleware(RequestContextMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
     expose_headers=["X-Request-ID"],
 )
@@ -120,6 +126,9 @@ def api_list_recipes(
     is_subrecipe: bool | None = Query(
         default=None, description="Filter by sub-recipe flag (true/false)"
     ),
+    tested: bool | None = Query(
+        default=None, description="Filter by chef-tested flag (true/false)"
+    ),
     ing_include: str | None = Query(
         default=None, description="Comma-separated required ingredient terms"
     ),
@@ -144,6 +153,7 @@ def api_list_recipes(
         utensil_id=utensil_id or utensil,
         cookable=cookable,
         is_subrecipe=is_subrecipe,
+        tested=tested,
         ing_include=ing_include,
         ing_exclude=ing_exclude,
         sort_by=sort_by,
@@ -199,6 +209,43 @@ def api_update_recipe(recipe_id: str, recipe: Recipe) -> Recipe:
     return repository.save_recipe(recipe, previous_slug=recipe_id)
 
 
+@app.patch("/api/recipes/{recipe_id}/tested", response_model=Recipe)
+def api_set_recipe_tested(recipe_id: str, payload: RecipeTestedUpdate) -> Recipe:
+    """Toggle whether a recipe has been cooked and verified by the chef."""
+    updated = repository.set_recipe_tested(recipe_id, payload.tested)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Receta no encontrada")
+    return updated
+
+
+@app.get("/api/techniques", response_model=list[str])
+def api_list_techniques() -> list[str]:
+    """Return canonical culinary techniques catalog."""
+    return list(CANONICAL_TECHNIQUES)
+
+
+@app.post("/api/ai/improve-text", response_model=ImproveTextResponse)
+def api_improve_text(payload: ImproveTextRequest) -> ImproveTextResponse:
+    """Improve a culinary subtitle, plating note, or chef note using Google Gemini."""
+    try:
+        improved, model_used = improve_culinary_text(
+            field=payload.field,
+            text=payload.text,
+            api_key=settings.ai_api_key,
+            model=settings.ai_model,
+            api_base_url=settings.ai_api_base_url,
+            title=payload.title,
+            category=payload.category,
+            techniques=payload.techniques,
+            ingredients=payload.ingredients,
+        )
+    except AIConfigurationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AIProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ImproveTextResponse(improved_text=improved, model=model_used)
+
+
 @app.delete("/api/recipes/{recipe_id}")
 def api_delete_recipe(recipe_id: str) -> dict[str, Any]:
     """Delete a recipe by slug."""
@@ -209,12 +256,19 @@ def api_delete_recipe(recipe_id: str) -> dict[str, Any]:
 
 
 @app.get("/api/recipes/{recipe_id}/wine-suggestion", response_model=RecipeWineSuggestion)
-def api_get_recipe_wine_suggestion(recipe_id: str) -> RecipeWineSuggestion:
+def api_get_recipe_wine_suggestion(
+    recipe_id: str,
+    prefer_tags: bool = Query(
+        default=False,
+        description="If true, prioritize tag/ingredient affinity over linked dish when recalculating",
+    ),
+) -> RecipeWineSuggestion:
     """Suggest a mid-price wine of the dominant/most matching type from Vinum Pulse."""
     try:
         suggestion = repository.suggest_wine_for_recipe(
             slug=recipe_id,
             vinum_base_url=settings.vinum_pulse_base_url,
+            prefer_tags=prefer_tags,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -222,6 +276,23 @@ def api_get_recipe_wine_suggestion(recipe_id: str) -> RecipeWineSuggestion:
     if suggestion is None:
         raise HTTPException(status_code=404, detail="Receta no encontrada")
     return suggestion
+
+
+@app.post("/api/wine-suggestion/preview", response_model=RecipeWineSuggestion)
+def api_preview_wine_suggestion(payload: WineSuggestionPreviewRequest) -> RecipeWineSuggestion:
+    """Recalculate wine pairing live from an unsaved editor draft's tags and ingredients."""
+    try:
+        return repository.suggest_wine_for_draft(
+            recipe_slug=payload.recipe_slug,
+            title=payload.title,
+            subtitle=payload.subtitle,
+            category=payload.category,
+            tags=payload.tags,
+            ingredients=payload.ingredients,
+            vinum_base_url=settings.vinum_pulse_base_url,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.post("/api/pairing/links", response_model=DishRecipeLinkResponse)

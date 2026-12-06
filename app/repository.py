@@ -303,6 +303,7 @@ def _record_to_recipe(record: RecipeRecord) -> Recipe:
         subtitle=record.subtitle,
         category=record.category,
         is_subrecipe=record.is_subrecipe,
+        tested=record.tested,
         difficulty=record.difficulty,
         rating=float(record.rating),
         servings=float(record.servings),
@@ -515,6 +516,7 @@ class RecipeRepository:
         utensil_id: str | None = None,
         cookable: bool = False,
         is_subrecipe: bool | None = None,
+        tested: bool | None = None,
         ing_include: str | None = None,
         ing_exclude: str | None = None,
     ) -> Any:
@@ -523,6 +525,8 @@ class RecipeRepository:
             stmt = stmt.where(RecipeRecord.category.ilike(f"%{category.strip()}%"))
         if is_subrecipe is not None:
             stmt = stmt.where(RecipeRecord.is_subrecipe.is_(is_subrecipe))
+        if tested is not None:
+            stmt = stmt.where(RecipeRecord.tested.is_(tested))
         if utensil_id and utensil_id.strip():
             u_slug = utensil_id.strip()
             stmt = stmt.where(
@@ -567,6 +571,7 @@ class RecipeRepository:
         utensil_id: str | None = None,
         cookable: bool = False,
         is_subrecipe: bool | None = None,
+        tested: bool | None = None,
         ing_include: str | None = None,
         ing_exclude: str | None = None,
         sort_by: RecipeSortBy | None = None,
@@ -586,6 +591,7 @@ class RecipeRepository:
                 utensil_id=utensil_id,
                 cookable=cookable,
                 is_subrecipe=is_subrecipe,
+                tested=tested,
                 ing_include=ing_include,
                 ing_exclude=ing_exclude,
             )
@@ -759,6 +765,7 @@ class RecipeRepository:
         record.subtitle = recipe.subtitle
         record.category = recipe.category
         record.is_subrecipe = recipe.is_subrecipe
+        record.tested = recipe.tested
         record.difficulty = recipe.difficulty
         record.rating = Decimal(str(recipe.rating))
         record.servings = Decimal(str(recipe.servings))
@@ -867,6 +874,19 @@ class RecipeRepository:
             session.commit()
             return True
 
+    def set_recipe_tested(self, slug: str, tested: bool) -> Recipe | None:
+        """Toggle whether a recipe has been cooked and verified by the chef."""
+        with self._session_factory() as session:
+            record = session.scalars(self._recipe_query().where(RecipeRecord.slug == slug)).first()
+            if record is None:
+                return None
+            record.tested = tested
+            session.commit()
+            refreshed = session.scalars(
+                self._recipe_query().where(RecipeRecord.id == record.id)
+            ).one()
+            return _record_to_recipe(refreshed)
+
     def list_utensils(self) -> list[UtensilCatalogItem]:
         """List all utensils ordered by category and name."""
         with self._session_factory() as session:
@@ -965,10 +985,39 @@ class RecipeRepository:
                 confidence=float(link.confidence),
             )
 
+    def _resolve_tag_affinity(
+        self,
+        session: Session,
+        *,
+        title: str,
+        subtitle: str,
+        category: str,
+        tags: list[str],
+        ingredients: list[str],
+    ) -> tuple[str, list[str]] | None:
+        """Resolve dominant wine type via weighted majority vote across pairing.tag_wine_affinity."""
+        searchable_blob = " ".join([title, subtitle, category, *tags, *ingredients]).lower()
+        affinity_rows = session.scalars(select(TagWineAffinityRecord)).all()
+        scores: dict[str, float] = {}
+        matched_by_type: dict[str, list[str]] = {}
+        for rule in affinity_rows:
+            kw = rule.keyword.lower()
+            if kw in searchable_blob:
+                scores[rule.wine_type] = scores.get(rule.wine_type, 0.0) + float(rule.weight)
+                matched_by_type.setdefault(rule.wine_type, []).append(rule.keyword)
+
+        if scores:
+            dominant = max(scores.items(), key=lambda item: item[1])[0]
+            keywords = sorted(set(matched_by_type.get(dominant, [])))
+            return dominant, keywords
+        return None
+
     def _resolve_dominant_wine_type(
         self,
         session: Session,
         recipe: RecipeRecord,
+        *,
+        prefer_tags: bool = False,
     ) -> tuple[
         str,
         Literal["linked_dish", "sensory_profile", "tag_affinity", "fallback"],
@@ -976,6 +1025,18 @@ class RecipeRepository:
         list[str],
     ]:
         """Resolve dominant wine typology using the 3-level ADR-0030 fallback chain."""
+        if prefer_tags:
+            tag_hit = self._resolve_tag_affinity(
+                session,
+                title=recipe.title,
+                subtitle=recipe.subtitle,
+                category=recipe.category,
+                tags=list(recipe.tags or []),
+                ingredients=[ing.name for ing in recipe.ingredients],
+            )
+            if tag_hit is not None:
+                return tag_hit[0], "tag_affinity", None, tag_hit[1]
+
         # Level 1: Direct linked dish in Vinum Pulse
         link_stmt = (
             select(DishRecord)
@@ -1018,37 +1079,117 @@ class RecipeRepository:
             return profile.dominant_wine_type, "sensory_profile", profile_target, []
 
         # Level 3: Weighted majority vote across pairing.tag_wine_affinity
-        searchable_blob = " ".join(
-            [
-                recipe.title,
-                recipe.subtitle,
-                recipe.category,
-                *(recipe.tags or []),
-                *(ing.name for ing in recipe.ingredients),
-            ]
-        ).lower()
-
-        affinity_rows = session.scalars(select(TagWineAffinityRecord)).all()
-        scores: dict[str, float] = {}
-        matched_by_type: dict[str, list[str]] = {}
-        for rule in affinity_rows:
-            kw = rule.keyword.lower()
-            if kw in searchable_blob:
-                scores[rule.wine_type] = scores.get(rule.wine_type, 0.0) + float(rule.weight)
-                matched_by_type.setdefault(rule.wine_type, []).append(rule.keyword)
-
-        if scores:
-            dominant = max(scores.items(), key=lambda item: item[1])[0]
-            keywords = sorted(set(matched_by_type.get(dominant, [])))
-            return dominant, "tag_affinity", None, keywords
+        if not prefer_tags:
+            tag_hit = self._resolve_tag_affinity(
+                session,
+                title=recipe.title,
+                subtitle=recipe.subtitle,
+                category=recipe.category,
+                tags=list(recipe.tags or []),
+                ingredients=[ing.name for ing in recipe.ingredients],
+            )
+            if tag_hit is not None:
+                return tag_hit[0], "tag_affinity", None, tag_hit[1]
 
         # Fallback: Most frequent wine type in enology.wines (typically Red)
         return "Red", "fallback", None, []
+
+    def _build_wine_suggestion(
+        self,
+        session: Session,
+        *,
+        recipe_slug: str,
+        recipe_title: str,
+        dominant_type: str,
+        source: Literal["linked_dish", "sensory_profile", "tag_affinity", "fallback"],
+        target_sensory: tuple[float, float, float, float, float] | None,
+        matched_keywords: list[str],
+        vinum_base_url: str,
+    ) -> RecipeWineSuggestion:
+        """Select a mid-price wine and cellar matches for a resolved dominant wine typology."""
+        wines = list(
+            session.scalars(
+                select(WineRecord)
+                .where(WineRecord.wine_type == dominant_type)
+                .order_by(WineRecord.price_eur.asc())
+            ).all()
+        )
+        if not wines:
+            wines = list(
+                session.scalars(select(WineRecord).order_by(WineRecord.price_eur.asc())).all()
+            )
+        if not wines:
+            raise ValueError("No wines available in enology.wines. Seed Vinum Pulse catalog first.")
+
+        prices = [float(w.price_eur) for w in wines]
+        median_price = round(_percentile(prices, 0.50), 2)
+        p35 = round(_percentile(prices, 0.35), 2)
+        p65 = round(_percentile(prices, 0.65), 2)
+
+        mid_band_wines = [w for w in wines if p35 <= float(w.price_eur) <= p65] or wines
+
+        if target_sensory is not None:
+            ranked = sorted(
+                mid_band_wines,
+                key=lambda w: (
+                    _sensory_distance(target_sensory, w),
+                    abs(float(w.price_eur) - median_price),
+                ),
+            )
+        else:
+            ranked = sorted(
+                mid_band_wines,
+                key=lambda w: abs(float(w.price_eur) - median_price),
+            )
+
+        primary = ranked[0]
+        alternatives = ranked[1:3]
+        stock_map = load_cellar_stock_map(session)
+        cellar_count, cellar_matches = find_compatible_cellar_wines(
+            session=session,
+            dominant_type=dominant_type,
+            target_sensory=target_sensory,
+            vinum_base_url=vinum_base_url,
+        )
+        label_es = WINE_TYPE_LABELS_ES.get(dominant_type, dominant_type)
+        kw_note = (
+            f" a partir de coincidencias culinarias ({', '.join(matched_keywords[:5])})"
+            if matched_keywords
+            else ""
+        )
+        rationale = (
+            f"Tipología dominante: {label_es}{kw_note}. "
+            f"Seleccionado en la banda de precio medio ({p35:.2f} € – {p65:.2f} €, "
+            f"mediana {median_price:.2f} €): {primary.name} ({primary.appellation}, "
+            f"{float(primary.price_eur):.2f} €)."
+        )
+
+        return RecipeWineSuggestion(
+            recipe_slug=recipe_slug,
+            recipe_title=recipe_title,
+            dominant_wine_type=dominant_type,
+            resolution_source=source,
+            median_price_eur=median_price,
+            mid_price_band_eur=(p35, p65),
+            recommended_wine=wine_record_to_suggestion(
+                primary, vinum_base_url, cellar_entry=stock_map.get(primary.slug)
+            ),
+            alternatives=[
+                wine_record_to_suggestion(alt, vinum_base_url, cellar_entry=stock_map.get(alt.slug))
+                for alt in alternatives
+            ],
+            matched_keywords=matched_keywords,
+            rationale=rationale,
+            cellar_available_count=cellar_count,
+            cellar_matches=cellar_matches,
+        )
 
     def suggest_wine_for_recipe(
         self,
         slug: str,
         vinum_base_url: str,
+        *,
+        prefer_tags: bool = False,
     ) -> RecipeWineSuggestion | None:
         """Suggest a mid-price wine of the dominant/most habitual type for a recipe."""
         with self._session_factory() as session:
@@ -1057,88 +1198,59 @@ class RecipeRepository:
                 return None
 
             dominant_type, source, target_sensory, matched_keywords = (
-                self._resolve_dominant_wine_type(session, recipe)
+                self._resolve_dominant_wine_type(session, recipe, prefer_tags=prefer_tags)
             )
-
-            wines = list(
-                session.scalars(
-                    select(WineRecord)
-                    .where(WineRecord.wine_type == dominant_type)
-                    .order_by(WineRecord.price_eur.asc())
-                ).all()
-            )
-            if not wines:
-                wines = list(
-                    session.scalars(select(WineRecord).order_by(WineRecord.price_eur.asc())).all()
-                )
-            if not wines:
-                raise ValueError(
-                    "No wines available in enology.wines. Seed Vinum Pulse catalog first."
-                )
-
-            prices = [float(w.price_eur) for w in wines]
-            median_price = round(_percentile(prices, 0.50), 2)
-            p35 = round(_percentile(prices, 0.35), 2)
-            p65 = round(_percentile(prices, 0.65), 2)
-
-            mid_band_wines = [w for w in wines if p35 <= float(w.price_eur) <= p65] or wines
-
-            if target_sensory is not None:
-                ranked = sorted(
-                    mid_band_wines,
-                    key=lambda w: (
-                        _sensory_distance(target_sensory, w),
-                        abs(float(w.price_eur) - median_price),
-                    ),
-                )
-            else:
-                ranked = sorted(
-                    mid_band_wines,
-                    key=lambda w: abs(float(w.price_eur) - median_price),
-                )
-
-            primary = ranked[0]
-            alternatives = ranked[1:3]
-            stock_map = load_cellar_stock_map(session)
-            cellar_count, cellar_matches = find_compatible_cellar_wines(
-                session=session,
-                dominant_type=dominant_type,
-                target_sensory=target_sensory,
-                vinum_base_url=vinum_base_url,
-            )
-            label_es = WINE_TYPE_LABELS_ES.get(dominant_type, dominant_type)
-            kw_note = (
-                f" a partir de coincidencias culinarias ({', '.join(matched_keywords[:5])})"
-                if matched_keywords
-                else ""
-            )
-            rationale = (
-                f"Tipología dominante: {label_es}{kw_note}. "
-                f"Seleccionado en la banda de precio medio ({p35:.2f} € – {p65:.2f} €, "
-                f"mediana {median_price:.2f} €): {primary.name} ({primary.appellation}, "
-                f"{float(primary.price_eur):.2f} €)."
-            )
-
-            return RecipeWineSuggestion(
+            return self._build_wine_suggestion(
+                session,
                 recipe_slug=recipe.slug,
                 recipe_title=recipe.title,
-                dominant_wine_type=dominant_type,
-                resolution_source=source,
-                median_price_eur=median_price,
-                mid_price_band_eur=(p35, p65),
-                recommended_wine=wine_record_to_suggestion(
-                    primary, vinum_base_url, cellar_entry=stock_map.get(primary.slug)
-                ),
-                alternatives=[
-                    wine_record_to_suggestion(
-                        alt, vinum_base_url, cellar_entry=stock_map.get(alt.slug)
-                    )
-                    for alt in alternatives
-                ],
+                dominant_type=dominant_type,
+                source=source,
+                target_sensory=target_sensory,
                 matched_keywords=matched_keywords,
-                rationale=rationale,
-                cellar_available_count=cellar_count,
-                cellar_matches=cellar_matches,
+                vinum_base_url=vinum_base_url,
+            )
+
+    def suggest_wine_for_draft(
+        self,
+        *,
+        recipe_slug: str,
+        title: str,
+        subtitle: str,
+        category: str,
+        tags: list[str],
+        ingredients: list[str],
+        vinum_base_url: str,
+    ) -> RecipeWineSuggestion:
+        """Preview wine pairing live for an unsaved recipe draft based on its tags and ingredients."""
+        with self._session_factory() as session:
+            tag_hit = self._resolve_tag_affinity(
+                session,
+                title=title,
+                subtitle=subtitle,
+                category=category,
+                tags=tags,
+                ingredients=ingredients,
+            )
+            if tag_hit is not None:
+                dominant_type, matched_keywords = tag_hit
+                source: Literal["linked_dish", "sensory_profile", "tag_affinity", "fallback"] = (
+                    "tag_affinity"
+                )
+            else:
+                dominant_type = "Red"
+                matched_keywords = []
+                source = "fallback"
+
+            return self._build_wine_suggestion(
+                session,
+                recipe_slug=recipe_slug or "borrador",
+                recipe_title=title or "Borrador",
+                dominant_type=dominant_type,
+                source=source,
+                target_sensory=None,
+                matched_keywords=matched_keywords,
+                vinum_base_url=vinum_base_url,
             )
 
     def list_cellar_bottles(self, vinum_base_url: str) -> list[CellarBottleSummary]:

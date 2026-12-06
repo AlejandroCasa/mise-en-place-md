@@ -123,6 +123,13 @@ def seed_initial_data() -> None:
                 owned=False,
                 specs="Viruta de haya o roble bajo campana",
             ),
+            UtensilCatalogItem(
+                id="slow-cooker-5l",
+                name="Slow Cooker / Olla de Cocción Lenta (5L)",
+                category="Cocción",
+                owned=True,
+                specs="Capacidad 5L, cocción prolongada a baja temperatura (Baja/Alta/Mantener caliente)",
+            ),
         ]
         save_utensils(default_utensils)
 

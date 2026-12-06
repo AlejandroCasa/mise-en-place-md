@@ -2,7 +2,23 @@
 
 This file tracks prioritized engineering improvements, technical debt, and completed milestones for **Mise en Place MD (`mise-en-place-md`)**.
 
-## 🎯 Prioritized Backlog (Sprint `2026-W48`)
+## 🎯 Prioritized Backlog (Sprint `2026-W50` — Reactivated · Hardening `L2`, Modularity & Kitchen Workflow)
+
+### Functional Features (3)
+- [ ] **[feat/printable-kitchen-sheet-and-mise-cards]** Editorial A4 Printable Recipe Sheet & Multi-Course *Mise en Place* Service Card (`@media print`): Render clean printable recipe sheets preserving live scaling (servings / baker's %) and exploded sub-recipes, highlighting thermal CCPs, prep checklist, and reverse service timeline without UI chrome (Impact: High | Effort: M)
+- [ ] **[feat/allergens-nutrition-and-substitution-guide]** Deterministic EU-14 Allergen Inference Across Sub-Recipe DAGs & Chef Substitutions (`app/allergens.py`): Automatically infer the 14 mandatory EU allergens recursively across recipe ingredients and sub-recipes (with manual chef overrides), add `exclude_allergen` filter to `GET /api/recipes`, display discrete badges in recipe detail/menu plans, and support per-ingredient validated substitutions (Impact: High | Effort: M)
+- [ ] **[feat/batch-prep-and-pantry-shopping-export]** Aisle-Grouped Smart Shopping List, Persistent Pantry Check & Portable `.zip` Backup: Normalize/convert ingredient units (`g`/`kg`, `ml`/`l`), group consolidated shopping lists by market aisle, persist owned pantry checkoffs in `localStorage`, add Markdown/WhatsApp copy export, expose `GET /api/export/bundle` + `POST /api/import/bundle` portable recipe+utensil backup, and finalize curated `pairing.dish_recipe_links` bindings with Vinum Pulse (Impact: High | Effort: M)
+
+### Technical Improvements (5)
+- [ ] **[arch/deconstruct-views-and-repository-modular]** Consolidate `2026-12-02` WIP (`app/techniques.py`, `app/ai_text.py`, Alembic `0003_recipe_tested`, tests) onto a clean sprint branch, split `app/static/js/views.js` (`1,440+` lines) into focused ES modules (`filters.js`, `recipe-list.js`, `recipe-detail.js`, `modals.js`), modularize `app/repository.py`, and expand `node:test` coverage (Impact: High | Effort: M)
+- [ ] **[secops/l2-parity-ci-and-http-hardening]** Implement `app/security.py` pure-ASGI perimeter middleware (strict CSP, security headers, global body size cap `413`, token-bucket rate limiter protecting `/api/ai/*` and `/api/upload`), add `policy/docker.rego`, and achieve 1:1 `L2` parity across `Makefile`, `.pre-commit-config.yaml`, and `.github/workflows/ci.yml` (`xenon`, `semgrep`, `pip-audit`/`osv-scanner`, `trivy`, `conftest`, `zizmor`) (Impact: High | Effort: M)
+- [ ] **[db/sqlite-wal-alembic-integrity-and-backups]** Enable SQLite `PRAGMA journal_mode=WAL`, `foreign_keys=ON`, and `busy_timeout` in `app/database.py`, add automated Alembic migration chain tests (`upgrade head -> downgrade base -> upgrade head`), and ship a deterministic online backup CLI (`scripts/backup_db.py`) for SQLite and PostgreSQL (Impact: High | Effort: S)
+- [ ] **[observability/prometheus-metrics-and-ai-resilience]** Expose deterministic Prometheus `0.0.4` metrics (`GET /metrics`, `app/metrics.py`) and harden `app/ai_text.py` by migrating from sync `urllib.request` to `httpx` with strict HTTPS host allowlist (anti-SSRF), bounded `429`/`5xx` retries, and configurable `MISE_AI_DAILY_LIMIT` FinOps quota guard (Impact: High | Effort: S-M)
+- [ ] **[testing/contract-fuzzing-and-e2e-regression]** Add `hypothesis` property-based tests (scaling, baker's %, DAG acyclicity, allergen propagation, Markdown↔DB round-trip integrity) and `schemathesis` OpenAPI contract smoke checks, raising enforced backend coverage threshold from `85%` to `>= 90%` with `0` warnings (Impact: High | Effort: M)
+
+---
+
+## ✅ Completed Sprint (`2026-W48`)
 
 ### P0 — Engineering Foundation, Search & Data Integrity
 - [x] **[PostgreSQL Full-Text Search]** Move search (`websearch_to_tsquery('spanish', q)` + `ts_rank` using existing `search_tsv` GIN index), utensil/technique/cookable filtering, and sorting to server-side `RecipeRepository` (Impact: High | Effort: M)

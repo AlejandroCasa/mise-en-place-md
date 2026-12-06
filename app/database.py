@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./mise_en_place.db"
     vinum_pulse_base_url: str = "http://127.0.0.1:8000"
     max_upload_bytes: int = 5 * 1024 * 1024
+    ai_api_key: str = ""
+    ai_model: str = "gemini-2.5-flash"
+    ai_api_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     cors_origins: str = (
         "http://127.0.0.1:8000,http://127.0.0.1:8001,http://localhost:8000,http://localhost:8001"
     )

@@ -149,6 +149,15 @@
           />
         </label>
 
+        <label for="filter-tested-only" class="cookable-toggle">
+          <span>Solo recetas ya probadas por mí</span>
+          <input
+            id="filter-tested-only"
+            type="checkbox"
+            data-change-action="apply-filters"
+          />
+        </label>
+
         <div id="pantry-quick-bar" class="pantry-bar" aria-label="¿Qué cocino hoy?"></div>
 
         <details id="advanced-filters-box" class="filters-disclosure">
@@ -440,7 +449,18 @@
       <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
         <div>
           <label for="quick-capture-category" class="field-label">Categoría inicial</label>
-          <input id="quick-capture-category" list="category-suggestions" value="Principal" class="control-input" />
+          <select id="quick-capture-category" class="control-select">
+            <option value="Entrantes y Cuchara">Entrantes y Cuchara</option>
+            <option value="Ensaladas y Huerta">Ensaladas y Huerta</option>
+            <option value="Tapas y Pintxos">Tapas y Pintxos</option>
+            <option value="Pescados y Mariscos">Pescados y Mariscos</option>
+            <option value="Arroces">Arroces</option>
+            <option value="Carnes y Caza">Carnes y Caza</option>
+            <option value="Postres y Dulces">Postres y Dulces</option>
+            <option value="Platos Vegetarianos y Setas">Platos Vegetarianos y Setas</option>
+            <option value="Panadería / Masa">Panadería / Masa</option>
+            <option value="Fondo / Base">Fondo / Base</option>
+          </select>
         </div>
         <div>
           <label for="quick-capture-text" class="field-label">Texto libre o Markdown mínimo</label>

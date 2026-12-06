@@ -50,6 +50,7 @@ class RecipeRecord(Base):
     subtitle: Mapped[str] = mapped_column(Text, default="", nullable=False)
     category: Mapped[str] = mapped_column(Text, default="Principal", nullable=False)
     is_subrecipe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     difficulty: Mapped[int] = mapped_column(SmallInteger, default=3, nullable=False)
     rating: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("0.00"), nullable=False)
     servings: Mapped[Decimal] = mapped_column(

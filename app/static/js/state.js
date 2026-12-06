@@ -78,6 +78,7 @@ export function buildRecipeQueryParams(filters = {}) {
   const q = (filters.q || "").trim();
   if (q) params.set("q", q);
   if (filters.cookableToday) params.set("cookable", "true");
+  if (filters.testedOnly) params.set("tested", "true");
   const ingInclude = (filters.ingInclude || "").trim();
   if (ingInclude) params.set("ing_include", ingInclude);
   const ingExclude = (filters.ingExclude || "").trim();
@@ -95,6 +96,7 @@ export function buildRecipeQueryParams(filters = {}) {
 export function filterAndSortRecipes(recipes, filters, utensils = state.utensilsCatalog) {
   const q = (filters.q || "").trim().toLowerCase();
   const cookableToday = Boolean(filters.cookableToday);
+  const testedOnly = Boolean(filters.testedOnly);
   const includeTerms = (filters.ingInclude || "")
     .toLowerCase()
     .split(",")
@@ -130,6 +132,10 @@ export function filterAndSortRecipes(recipes, filters, utensils = state.utensils
     }
 
     if (cookableToday && !checkRecipeEquipmentStatus(r, utensils).canCookMandatory) {
+      return false;
+    }
+
+    if (testedOnly && !r.tested) {
       return false;
     }
 

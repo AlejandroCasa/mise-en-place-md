@@ -68,11 +68,14 @@ export function selectRecipe(recipeId, { pushHistory = true } = {}) {
   loadWineSuggestion(recipeId);
 }
 
-export async function loadWineSuggestion(recipeId) {
+export async function loadWineSuggestion(
+  recipeId,
+  { force = false, preferTags = false } = {}
+) {
   const slot = document.getElementById("vinum-pairing-slot");
   if (!slot) return;
 
-  if (state.wineSuggestionCache.has(recipeId)) {
+  if (!force && state.wineSuggestionCache.has(recipeId)) {
     views.renderWineSuggestionSlot(slot, state.wineSuggestionCache.get(recipeId));
     return;
   }
@@ -81,13 +84,13 @@ export async function loadWineSuggestion(recipeId) {
     <div class="vinum-strip">
       <div class="vinum-strip-header">
         <span class="vinum-heading"><span>Maridaje Vinum Pulse</span></span>
-        <span class="vinum-source-badge">Consultando bodega...</span>
+        <span class="vinum-source-badge">${force ? "Recalculando maridaje..." : "Consultando bodega..."}</span>
       </div>
     </div>
   `;
 
   try {
-    const res = await api.fetchWineSuggestion(recipeId);
+    const res = await api.fetchWineSuggestion(recipeId, { preferTags });
     if (!res.ok) {
       state.wineSuggestionCache.set(recipeId, null);
       if (state.activeRecipeId === recipeId) views.renderWineSuggestionSlot(slot, null);
@@ -138,6 +141,25 @@ async function saveQuickIteration(recipeId) {
   const res = await api.saveRecipePayload(updated, recipeId);
   if (res.ok) {
     await loadInitialData(recipeId);
+  }
+}
+
+async function toggleRecipeTested(recipeId, nextTested) {
+  if (!recipeId) return;
+  const res = await api.setRecipeTested(recipeId, nextTested);
+  if (!res.ok) {
+    alert("No se pudo actualizar el estado de receta probada.");
+    return;
+  }
+  const updated = await res.json();
+  const idx = state.allRecipes.findIndex((r) => r.id === updated.id);
+  if (idx >= 0) {
+    state.allRecipes[idx] = updated;
+  }
+  await views.applyFilters();
+  if (state.activeRecipeId === updated.id) {
+    views.renderRecipeDetail(updated);
+    loadWineSuggestion(updated.id);
   }
 }
 
@@ -382,6 +404,32 @@ async function handleClickAction(el) {
       editor.editorRemoveRow(
         el.dataset.editorCollection || "",
         parseInt(el.dataset.index || "-1", 10)
+      );
+      break;
+    case "editor-toggle-technique":
+      editor.editorToggleTechnique(el.dataset.technique || "");
+      break;
+    case "editor-add-custom-technique":
+      editor.editorAddCustomTechnique();
+      break;
+    case "improve-text-ai":
+      await editor.improveEditorFieldWithAI(el.dataset.aiField || "subtitle", el);
+      break;
+    case "editor-recalculate-wine":
+      await editor.recalculateEditorWinePreview(el);
+      break;
+    case "recalculate-wine-suggestion": {
+      const targetId = el.dataset.recipeId || state.activeRecipeId || "";
+      if (targetId) {
+        state.wineSuggestionCache.delete(targetId);
+        await loadWineSuggestion(targetId, { force: true, preferTags: true });
+      }
+      break;
+    }
+    case "toggle-tested":
+      await toggleRecipeTested(
+        el.dataset.recipeId || "",
+        el.dataset.tested === "true"
       );
       break;
     case "reset-filters":
