@@ -27,7 +27,7 @@ flowchart LR
 | Runtime & API | Python 3.12 · `uv` · FastAPI · Pydantic v2 · `pydantic-settings` | Typed REST API, Markdown import/export, and lifecycle seeding |
 | Persistence | PostgreSQL 16 + SQLAlchemy 2.0 + `psycopg` v3 + Alembic (SQLite fallback) | Multi-schema storage, FTS ranking, and versioned migrations |
 | Frontend | Semantic HTML5 · CSS Tokens · Native ES Modules (`app/static/js/`) | Culinary workspace, scaling engine, and integrated step timers |
-| Quality & SecOps | Ruff · Mypy (`--strict`) · Bandit · Pytest (`>=85%`) · `node:test` · Gitleaks | Level `L2` deterministic verification |
+| Quality & SecOps | Ruff · Mypy (`--strict`) · Xenon (`B/A/A`) · Bandit · Semgrep · `pip-audit` · Trivy · Conftest · Gitleaks · Zizmor | Level `L2` deterministic verification |
 
 ## Quick Start
 
@@ -66,6 +66,8 @@ Configured via environment variables or `.env` (see `.env.example`):
 | `MISE_DATABASE_URL` | `sqlite:///./mise_en_place.db` | SQLAlchemy 2.0 connection URL (`postgresql+psycopg://...` in Docker/Postgres mode) |
 | `MISE_VINUM_PULSE_BASE_URL` | `http://127.0.0.1:8000` | Base URL for cross-service Vinum Pulse sommelier integration |
 | `MISE_MAX_UPLOAD_BYTES` | `5242880` | Max image upload size in bytes before returning HTTP `413` |
+| `MISE_MAX_REQUEST_BODY_BYTES` | `8388608` | Global HTTP request body size cap in bytes before returning HTTP `413` |
+| `MISE_AI_API_KEY` | `""` | Optional Google Gemini API key for culinary prose improvement |
 | `MISE_CORS_ORIGINS` | `http://127.0.0.1:8000,http://127.0.0.1:8001,...` | Comma-separated allowed CORS origins |
 | `POSTGRES_DB` | `gastronomy` | Shared PostgreSQL database name (`docker-compose.yml`) |
 | `POSTGRES_USER` | `gastronomy` | Shared PostgreSQL user (`docker-compose.yml`) |
@@ -77,29 +79,36 @@ Configured via environment variables or `.env` (see `.env.example`):
 Governed at **Level `L2`** under the workspace `L0–L4` Quality & DevSecOps standard:
 
 ```bash
-make test   # Backend pytest (>=85% coverage, 0 warnings) + Frontend node:test suite
-make check  # Full 1:1 local/CI parity gate (README/Makefile contract, lockfile, ruff, mypy --strict, bandit, gitleaks, tests)
+make test             # Backend pytest (>=85% coverage, 0 warnings) + Frontend node:test suite
+make check            # Full 1:1 L2 local/CI parity gate (standard, lockfile, ruff, mypy --strict, xenon, bandit, semgrep, pip-audit, gitleaks, zizmor, conftest, tests)
+make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH image scan
 ```
 
 ### Repository Layout
 ```text
-├── alembic/            # Incremental database schema migrations
+├── alembic/              # Incremental database schema migrations (0001..0003)
 ├── app/
-│   ├── static/         # Modular native ES6 frontend (js/*.js, index.html, styles.css)
-│   ├── capture.py      # Deterministic freeform quick-capture recipe parser
-│   ├── costing.py      # Ingredient food costing & combined wine per-guest economics
-│   ├── database.py     # Settings & SQLAlchemy 2.0 multi-schema engine
-│   ├── db_models.py    # ORM entities (culinary, enology, pairing)
-│   ├── main.py         # FastAPI endpoints & lifespan bootstrap
-│   ├── models.py       # Strict Pydantic v2 domain contracts
-│   ├── observability.py# Structured JSON logging & X-Request-ID correlation middleware
+│   ├── repo/             # Modular repository internals (mappers, search, dag, mutations, pairing)
+│   ├── static/           # Modular native ES6 frontend (js/*.js, index.html, styles.css + A4 print)
+│   ├── ai_text.py        # Gemini culinary prose improvement helper
+│   ├── capture.py        # Deterministic freeform quick-capture recipe parser
+│   ├── costing.py        # Ingredient food costing & combined wine per-guest economics
+│   ├── database.py       # Settings & SQLAlchemy 2.0 multi-schema engine (SQLite WAL + FKs)
+│   ├── db_models.py      # ORM entities (culinary, enology, pairing)
+│   ├── main.py           # FastAPI endpoints & lifespan bootstrap
+│   ├── models.py         # Strict Pydantic v2 domain contracts
+│   ├── observability.py  # Structured JSON logging & X-Request-ID correlation middleware
 │   ├── pairing_cellar.py # Live enology.cellar_items matching & reverse bottle-to-recipe
-│   ├── planner.py      # Multi-course DAG shopping explosion & reverse decant timeline
-│   ├── repository.py   # Server-side PostgreSQL FTS, filtering, and DAG cycle guard
-│   └── upload_security.py # Magic-byte check, max payload guard, EXIF strip & WebP output
-├── db/init/            # PostgreSQL 16 schema & GIN index initialization scripts
-├── tests/              # Backend pytest suite & native ES module tests (tests/frontend/)
-├── Dockerfile          # Multi-stage non-root container image (UID >= 10001)
-├── docker-compose.yml  # PostgreSQL 16 + Mise en Place MD local stack
-└── Makefile            # Universal developer entrypoint (install, dev, test, check, docker)
+│   ├── planner.py        # Multi-course DAG shopping explosion & reverse decant timeline
+│   ├── repository.py     # RecipeRepository facade
+│   ├── security.py       # Pure-ASGI CSP/headers, 413 body cap & token-bucket rate limiter
+│   ├── techniques.py     # Canonical culinary techniques catalog & normalizer
+│   └── upload_security.py# Magic-byte check, max payload guard, EXIF strip & WebP output
+├── db/init/              # PostgreSQL 16 schema & GIN index initialization scripts
+├── policy/               # OPA/Rego container hardening policies (docker.rego)
+├── scripts/              # Deterministic operational CLIs (backup_db.py for SQLite & PostgreSQL)
+├── tests/                # Backend pytest suite & native ES module tests (tests/frontend/)
+├── Dockerfile            # Multi-stage non-root container image (UID >= 10001)
+├── docker-compose.yml    # PostgreSQL 16 + Mise en Place MD local stack
+└── Makefile              # Universal developer entrypoint (install, dev, test, check, docker)
 ```
