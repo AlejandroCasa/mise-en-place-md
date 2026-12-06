@@ -21,6 +21,16 @@ import {
   sortCategoriesCanonical,
 } from "../../app/static/js/state.js";
 import { createTimerEntry, tickTimers } from "../../app/static/js/timers.js";
+import { renderRecipeListRowHtml } from "../../app/static/js/recipe-list.js";
+import {
+  buildPrintableRecipeModel,
+  buildRecipeReverseTimeline,
+  collectThermalCCPs,
+  explodeSubrecipesTree,
+  renderPrintableMenuCardHtml,
+  renderPrintableRecipeSheetHtml,
+} from "../../app/static/js/print-sheet.js";
+import * as viewsBarrel from "../../app/static/js/views.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATIC_DIR = path.resolve(__dirname, "../../app/static");
@@ -213,4 +223,169 @@ test("kitchen step ingredient matcher, food costing, and pantry term extractor w
   ]);
   assert.equal(terms[0], "carrillera");
   assert.equal(terms.includes("huesos"), false);
+});
+
+test("split ES modules export expected domain functions and styles include A4 print media rules", () => {
+  const expectedModules = [
+    "filters.js",
+    "recipe-list.js",
+    "recipe-detail.js",
+    "modals.js",
+    "print-sheet.js",
+    "planner.js",
+    "views.js",
+    "editor.js",
+    "main.js",
+  ];
+  for (const modName of expectedModules) {
+    assert.equal(
+      fs.existsSync(path.join(STATIC_DIR, "js", modName)),
+      true,
+      `Missing expected module ${modName}`
+    );
+  }
+
+  for (const fnName of [
+    "applyFilters",
+    "resetAllFilters",
+    "renderRecipeList",
+    "renderRecipeDetail",
+    "renderPrintableRecipeSheetHtml",
+    "openUtensilsModal",
+    "openMarkdownModal",
+  ]) {
+    assert.equal(typeof viewsBarrel[fnName], "function", `Missing barrel export ${fnName}`);
+  }
+
+  const css = fs.readFileSync(path.join(STATIC_DIR, "styles.css"), "utf8");
+  assert.match(css, /@media\s+print/);
+  assert.match(css, /@page\s*\{/);
+  assert.match(css, /break-inside:\s*avoid/);
+  assert.match(css, /break-after:\s*avoid/);
+  assert.match(css, /header\.atelier-header/);
+
+  const rowHtml = renderRecipeListRowHtml(
+    {
+      id: "arroz-test",
+      title: "Arroz <script>alert(1)</script>",
+      subtitle: "Meloso",
+      tested: true,
+      is_subrecipe: false,
+      scaling_mode: "bakers_pct",
+      difficulty: 4,
+      rating: 4.9,
+      timings: { prep_minutes: 20, cook_minutes: 25 },
+      utensils: [{ utensil_id: "roner", name: "Roner", mandatory: true }],
+    },
+    "arroz-test",
+    [{ id: "roner", name: "Roner", owned: false }]
+  );
+  assert.equal(rowHtml.includes("<script>"), false);
+  assert.ok(rowHtml.includes("✓ Probada"));
+  assert.ok(rowHtml.includes("% Pan"));
+  assert.ok(rowHtml.includes("Falta equipo"));
+});
+
+test("printable A4 kitchen sheet explodes sub-recipes, preserves scaling, highlights CCPs and timeline", () => {
+  const subFondo = {
+    id: "fondo-oscuro",
+    title: "Fondo Oscuro",
+    category: "Fondo / Base",
+    is_subrecipe: true,
+    servings: 1000,
+    yield_unit: "ml",
+    timings: { prep_minutes: 20, cook_minutes: 180, rest_minutes: 60 },
+    temperatures: [{ stage: "Simmer fondo", temp_c: 92, notes: "Sin hervir" }],
+    ingredients: [{ name: "Huesos de ternera", amount: 1000, unit: "g" }],
+    steps: [{ order: 1, title: "Extracción", instruction: "Espumar.", critical_point: "No remover huesos." }],
+  };
+  const mainDish = {
+    id: "arroz-carrillera",
+    title: "Arroz de Carrillera",
+    subtitle: "Con trompetas",
+    category: "Arroces",
+    difficulty: 4,
+    servings: 4,
+    yield_unit: "raciones",
+    scaling_mode: "bakers_pct",
+    timings: { prep_minutes: 30, cook_minutes: 20, rest_minutes: 5, rest_notes: "Reposo tapado" },
+    temperatures: [{ stage: "Emulsión final", temp_c: 65, notes: "Fuera del fuego" }],
+    utensils: [{ utensil_id: "cocotte", name: "Cocotte", mandatory: true }],
+    subrecipes: [{ recipe_id: "fondo-oscuro", name: "Fondo Oscuro", amount: 500, unit: "ml", notes: "Base" }],
+    ingredients: [
+      { name: "Arroz Albufera", amount: 320, unit: "g", is_base_weight: true },
+      { name: "Sal", amount: 8, unit: "g", is_base_weight: false },
+    ],
+    steps: [
+      { order: 1, title: "Nacrado", instruction: "Nacarar grano.", temp_c: 140, duration_minutes: 2, critical_point: "No quemar ajo." },
+    ],
+    plating_notes: "Servir en plato hondo caliente.",
+    chef_notes: "Usar caldo hirviendo.",
+  };
+
+  // Cycle protection: subFondo pointing back to mainDish must terminate cleanly
+  const cyclicSub = { ...subFondo, subrecipes: [{ recipe_id: "arroz-carrillera", name: "Ciclo", amount: 10, unit: "g" }] };
+  const exploded = explodeSubrecipesTree(mainDish, [mainDish, cyclicSub], 2.0);
+  assert.equal(exploded.length, 1);
+  assert.equal(exploded[0].id, "fondo-oscuro");
+  assert.equal(exploded[0].requestedAmount, 1000);
+  // childScale = (500 * 2.0) / 1000 = 1.0 -> 1000g huesos
+  assert.equal(exploded[0].ingredients[0].scaledAmount, "1000");
+
+  const ccps = collectThermalCCPs(mainDish, exploded);
+  assert.ok(ccps.some((c) => c.stage === "Emulsión final" && c.tempC === 65));
+  assert.ok(ccps.some((c) => c.stage === "Nacrado" && c.notes === "No quemar ajo."));
+  assert.ok(ccps.some((c) => c.stage === "Simmer fondo" && c.tempC === 92));
+
+  const timeline = buildRecipeReverseTimeline(mainDish, exploded);
+  assert.equal(timeline[timeline.length - 1].offsetMinutes, 0);
+  assert.ok(timeline[0].offsetMinutes > timeline[timeline.length - 1].offsetMinutes);
+
+  const model = buildPrintableRecipeModel(mainDish, {
+    allRecipes: [mainDish, subFondo],
+    scaleFactor: 2.0,
+    scalingMode: "bakers_pct",
+  });
+  assert.equal(model.scaledServings, 8);
+  assert.equal(model.scaledBaseWeight, 640);
+  assert.equal(model.scaledIngredients[0].scaledAmount, "640");
+  assert.equal(model.scaledIngredients[0].bakersPct, "100.0");
+
+  const html = renderPrintableRecipeSheetHtml(mainDish, {
+    allRecipes: [mainDish, subFondo],
+    scaleFactor: 2.0,
+    scalingMode: "bakers_pct",
+    wineSuggestion: { recommended_wine: { name: "Ribera Crianza", vintage: 2021, serving_temp_c: 16, glass_type: "Burdeos" } },
+  });
+  assert.ok(html.includes("print-only-recipe"));
+  assert.ok(html.includes("Puntos Críticos de Control Térmico (CCP)"));
+  assert.ok(html.includes("Sub-recetas Explotadas (1)"));
+  assert.ok(html.includes("Cronograma Inverso de Servicio"));
+  assert.ok(html.includes("Ribera Crianza"));
+
+  const menuHtml = renderPrintableMenuCardHtml(
+    {
+      service_time: "21:30",
+      guest_count: 6,
+      cost_per_guest_eur: 14.5,
+      courses: [
+        {
+          course_number: 1,
+          recipe_slug: "arroz-carrillera",
+          recipe_title: "Arroz de Carrillera",
+          category: "Arroces",
+          servings: 6,
+          subrecipes_used: ["Fondo Oscuro"],
+          wine: { name: "Ribera Crianza", serving_temp_c: 16, decant_minutes: 20 },
+        },
+      ],
+      shopping_list: [{ name: "Arroz Albufera", total_amount: 480, unit: "g", sources: ["Arroz de Carrillera"] }],
+      timeline: [{ clock_time: "21:10", offset_minutes: 20, title: "Decantar Ribera Crianza", detail: "16 °C" }],
+    },
+    [mainDish, subFondo]
+  );
+  assert.ok(menuHtml.includes("print-only-menu"));
+  assert.ok(menuHtml.includes("PASE 21:30"));
+  assert.ok(menuHtml.includes("Arroz Albufera"));
+  assert.ok(menuHtml.includes("Puntos Críticos Térmicos del Menú"));
 });

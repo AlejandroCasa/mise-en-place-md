@@ -37,6 +37,7 @@ from app.models import (
 )
 from app.observability import RequestContextMiddleware
 from app.repository import RecipeRepository, RecipeSortBy, SubrecipeCycleError, safe_media_filename
+from app.security import SecurityPerimeterMiddleware, TokenBucketRateLimiter
 from app.seed import seed_initial_data
 from app.storage import (
     BASE_DIR,
@@ -72,7 +73,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(RequestContextMiddleware)
+ai_rate_limiter = TokenBucketRateLimiter(
+    capacity=settings.ai_rate_limit_capacity,
+    refill_per_sec=settings.ai_rate_limit_refill_per_sec,
+)
+upload_rate_limiter = TokenBucketRateLimiter(
+    capacity=settings.upload_rate_limit_capacity,
+    refill_per_sec=settings.upload_rate_limit_refill_per_sec,
+)
+
+# Middleware execution order (last added = outermost):
+# RequestContextMiddleware -> SecurityPerimeterMiddleware -> CORSMiddleware -> Routes
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -80,6 +91,13 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
     expose_headers=["X-Request-ID"],
 )
+app.add_middleware(
+    SecurityPerimeterMiddleware,
+    max_body_bytes=lambda: settings.max_request_body_bytes,
+    ai_limiter=ai_rate_limiter,
+    upload_limiter=upload_rate_limiter,
+)
+app.add_middleware(RequestContextMiddleware)
 
 
 @app.exception_handler(SubrecipeCycleError)

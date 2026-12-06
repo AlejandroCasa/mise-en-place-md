@@ -1,15 +1,23 @@
+"""Obsidian-compatible Markdown + YAML frontmatter storage and serialization helpers."""
+
 from __future__ import annotations
 
 import re
 import unicodedata
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 from app.models import (
     Ingredient,
+    IterationEntry,
     Recipe,
+    RecipeStep,
+    RecipeUtensil,
+    SubRecipeLink,
+    TemperaturePoint,
     UtensilCatalogItem,
 )
 
@@ -21,141 +29,190 @@ UTENSILS_FILE = DATA_DIR / "utensils.yaml"
 
 
 def ensure_directories() -> None:
+    """Create local recipe and media directories if missing."""
     RECIPES_DIR.mkdir(parents=True, exist_ok=True)
     MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def slugify(value: str) -> str:
-    value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
-    value = re.sub(r"[^\w\s-]", "", value.lower())
-    return re.sub(r"[-\s]+", "-", value).strip("-") or "receta"
+    """Normalize arbitrary text into a lowercase URL-safe ASCII slug."""
+    normalized = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^\w\s-]", "", normalized.lower())
+    return re.sub(r"[-\s]+", "-", cleaned).strip("-") or "receta"
+
+
+def _append_utensils_section(lines: list[str], utensils: list[RecipeUtensil]) -> None:
+    """Append mandatory and optional utensil subsections to Markdown lines."""
+    if not utensils:
+        return
+    lines.append("## Utensilios y Equipamiento")
+    for heading, items, prefix, emphasis in (
+        ("### Obligatorios", [u for u in utensils if u.mandatory], "**[OBLIGATORIO] ", "**"),
+        (
+            "### Opcionales / Sustituibles",
+            [u for u in utensils if not u.mandatory],
+            "[Opcional] ",
+            "",
+        ),
+    ):
+        if not items:
+            continue
+        lines.append(heading)
+        for u in items:
+            note_part = f" — *{u.notes}*" if u.notes else ""
+            lines.append(f"- {prefix}{u.name}{emphasis}{note_part}")
+    lines.append("")
+
+
+def _append_subrecipes_section(lines: list[str], subrecipes: list[SubRecipeLink]) -> None:
+    """Append linked sub-recipes section."""
+    if not subrecipes:
+        return
+    lines.append("## Elaboraciones Previas (Sub-recetas)")
+    for sr in subrecipes:
+        amt = f"{sr.amount:g} {sr.unit}" if sr.amount is not None else sr.unit
+        note_part = f" ({sr.notes})" if sr.notes else ""
+        lines.append(f"- [[{sr.recipe_id}|{sr.name}]]: **{amt}**{note_part}")
+    lines.append("")
+
+
+def _format_ingredient_line(ing: Ingredient) -> str:
+    """Format a single Ingredient item as a Markdown bullet line."""
+    amt = f"{ing.amount:g}" if ing.amount is not None else ""
+    base_badge = " *(Base 100%)*" if ing.is_base_weight else ""
+    note_part = f" — {ing.notes}" if ing.notes else ""
+    return f"- **{amt} {ing.unit}** {ing.name}{base_badge}{note_part}".strip()
+
+
+def _append_ingredients_section(lines: list[str], ingredients: list[Ingredient]) -> None:
+    """Append grouped ingredient list section."""
+    if not ingredients:
+        return
+    lines.append("## Ingredientes")
+    groups: dict[str, list[Ingredient]] = {}
+    for ing in ingredients:
+        groups.setdefault(ing.group or "Principal", []).append(ing)
+    show_group_headings = len(groups) > 1
+    for grp_name, items in groups.items():
+        if show_group_headings or grp_name != "Principal":
+            lines.append(f"### {grp_name}")
+        lines.extend(_format_ingredient_line(ing) for ing in items)
+    lines.append("")
+
+
+def _append_temperatures_section(lines: list[str], temperatures: list[TemperaturePoint]) -> None:
+    """Append thermal control points section."""
+    if not temperatures:
+        return
+    lines.append("## Control de Temperaturas")
+    for tp in temperatures:
+        note_part = f" ({tp.notes})" if tp.notes else ""
+        lines.append(f"- **{tp.stage}:** {tp.temp_c:g} °C{note_part}")
+    lines.append("")
+
+
+def _format_step_meta(step: RecipeStep) -> str:
+    """Format duration and temperature metadata badge for a recipe step."""
+    meta_bits: list[str] = []
+    if step.duration_minutes:
+        meta_bits.append(f"⏱ {step.duration_minutes} min")
+    if step.temp_c is not None:
+        meta_bits.append(f"🌡 {step.temp_c:g} °C")
+    return f" `[{' | '.join(meta_bits)}]`" if meta_bits else ""
+
+
+def _append_steps_section(lines: list[str], steps: list[RecipeStep]) -> None:
+    """Append ordered procedure steps section."""
+    if not steps:
+        return
+    lines.append("## Procedimiento Paso a Paso")
+    for step in sorted(steps, key=lambda s: s.order):
+        header_bits = [f"{step.order}."]
+        if step.title:
+            header_bits.append(f"**{step.title}**")
+        lines.append(f"{' '.join(header_bits)}{_format_step_meta(step)}")
+        lines.append(f"   {step.instruction}")
+        if step.critical_point:
+            lines.append(f"   > **PCC / Tip:** {step.critical_point}")
+        lines.append("")
+
+
+def _append_notes_section(lines: list[str], heading: str, body: str) -> None:
+    """Append a plain prose section when non-empty."""
+    if not body:
+        return
+    lines.extend([heading, body, ""])
+
+
+def _append_iterations_section(lines: list[str], iterations: list[IterationEntry]) -> None:
+    """Append R&D culinary iteration log entries."""
+    if not iterations:
+        return
+    lines.append("## Historial de Iteraciones (I+D)")
+    for it in iterations:
+        lines.append(f"- **{it.version}** ({it.date}): {it.changes}")
+        if it.next_steps:
+            lines.append(f"  - *Siguiente prueba:* {it.next_steps}")
+    lines.append("")
 
 
 def render_recipe_markdown(recipe: Recipe) -> str:
-    """Genera un archivo Markdown (.md) con YAML Frontmatter completo y cuerpo legible compatible con Obsidian."""
-    data = recipe.model_dump()
-
+    """Render a full Obsidian-compatible Markdown (.md) document with YAML Frontmatter."""
     frontmatter_str = yaml.safe_dump(
-        data,
+        recipe.model_dump(),
         allow_unicode=True,
         sort_keys=False,
         default_flow_style=False,
         width=100,
     ).strip()
 
-    lines: list[str] = [
-        "---",
-        frontmatter_str,
-        "---",
-        "",
-        f"# {recipe.title}",
-    ]
-
+    lines: list[str] = ["---", frontmatter_str, "---", "", f"# {recipe.title}"]
     if recipe.subtitle:
         lines.append(f"*{recipe.subtitle}*")
     lines.append("")
 
-    # Resumen técnico
+    t = recipe.timings
     lines.append(
         f"**Categoría:** {recipe.category} | "
         f"**Dificultad:** {'★' * recipe.difficulty}{'☆' * (5 - recipe.difficulty)} ({recipe.difficulty}/5) | "
         f"**Rendimiento:** {recipe.servings:g} {recipe.yield_unit}"
     )
-    t = recipe.timings
     lines.append(
         f"**Tiempos:** Prep: {t.prep_minutes} min · Cocción: {t.cook_minutes} min · "
         f"Reposo: {t.rest_minutes} min ({t.rest_notes or 'sin notas'})"
     )
     lines.append("")
 
-    # Utensilios
-    if recipe.utensils:
-        lines.append("## Utensilios y Equipamiento")
-        mandatory = [u for u in recipe.utensils if u.mandatory]
-        optional = [u for u in recipe.utensils if not u.mandatory]
-        if mandatory:
-            lines.append("### Obligatorios")
-            for u in mandatory:
-                note_part = f" — *{u.notes}*" if u.notes else ""
-                lines.append(f"- **[OBLIGATORIO] {u.name}**{note_part}")
-        if optional:
-            lines.append("### Opcionales / Sustituibles")
-            for u in optional:
-                note_part = f" — *{u.notes}*" if u.notes else ""
-                lines.append(f"- [Opcional] {u.name}{note_part}")
-        lines.append("")
-
-    # Sub-recetas vinculadas
-    if recipe.subrecipes:
-        lines.append("## Elaboraciones Previas (Sub-recetas)")
-        for sr in recipe.subrecipes:
-            amt = f"{sr.amount:g} {sr.unit}" if sr.amount is not None else sr.unit
-            note_part = f" ({sr.notes})" if sr.notes else ""
-            lines.append(f"- [[{sr.recipe_id}|{sr.name}]]: **{amt}**{note_part}")
-        lines.append("")
-
-    # Ingredientes
-    if recipe.ingredients:
-        lines.append("## Ingredientes")
-        groups: dict[str, list[Ingredient]] = {}
-        for ing in recipe.ingredients:
-            groups.setdefault(ing.group or "Principal", []).append(ing)
-        for grp_name, items in groups.items():
-            if len(groups) > 1 or grp_name != "Principal":
-                lines.append(f"### {grp_name}")
-            for ing in items:
-                amt = f"{ing.amount:g}" if ing.amount is not None else ""
-                base_badge = " *(Base 100%)*" if ing.is_base_weight else ""
-                note_part = f" — {ing.notes}" if ing.notes else ""
-                lines.append(f"- **{amt} {ing.unit}** {ing.name}{base_badge}{note_part}".strip())
-        lines.append("")
-
-    # Temperaturas críticas
-    if recipe.temperatures:
-        lines.append("## Control de Temperaturas")
-        for tp in recipe.temperatures:
-            note_part = f" ({tp.notes})" if tp.notes else ""
-            lines.append(f"- **{tp.stage}:** {tp.temp_c:g} °C{note_part}")
-        lines.append("")
-
-    # Paso a paso
-    if recipe.steps:
-        lines.append("## Procedimiento Paso a Paso")
-        for step in sorted(recipe.steps, key=lambda s: s.order):
-            header_bits = [f"{step.order}."]
-            if step.title:
-                header_bits.append(f"**{step.title}**")
-            meta_bits = []
-            if step.duration_minutes:
-                meta_bits.append(f"⏱ {step.duration_minutes} min")
-            if step.temp_c is not None:
-                meta_bits.append(f"🌡 {step.temp_c:g} °C")
-            meta_str = f" `[{' | '.join(meta_bits)}]`" if meta_bits else ""
-            lines.append(f"{' '.join(header_bits)}{meta_str}")
-            lines.append(f"   {step.instruction}")
-            if step.critical_point:
-                lines.append(f"   > **PCC / Tip:** {step.critical_point}")
-            lines.append("")
-
-    if recipe.plating_notes:
-        lines.append("## Emplatado y Servicio")
-        lines.append(recipe.plating_notes)
-        lines.append("")
-
-    if recipe.chef_notes:
-        lines.append("## Notas Técnicas del Chef")
-        lines.append(recipe.chef_notes)
-        lines.append("")
-
-    if recipe.iterations:
-        lines.append("## Historial de Iteraciones (I+D)")
-        for it in recipe.iterations:
-            lines.append(f"- **{it.version}** ({it.date}): {it.changes}")
-            if it.next_steps:
-                lines.append(f"  - *Siguiente prueba:* {it.next_steps}")
-        lines.append("")
+    _append_utensils_section(lines, recipe.utensils)
+    _append_subrecipes_section(lines, recipe.subrecipes)
+    _append_ingredients_section(lines, recipe.ingredients)
+    _append_temperatures_section(lines, recipe.temperatures)
+    _append_steps_section(lines, recipe.steps)
+    _append_notes_section(lines, "## Emplatado y Servicio", recipe.plating_notes)
+    _append_notes_section(lines, "## Notas Técnicas del Chef", recipe.chef_notes)
+    _append_iterations_section(lines, recipe.iterations)
 
     return "\n".join(lines).rstrip() + "\n"
+
+
+def _extract_frontmatter(
+    content: str, strict_yaml: bool
+) -> tuple[dict[str, Any] | None, str, bool]:
+    """Parse optional YAML frontmatter block and return (data_dict, body_text, has_frontmatter)."""
+    match = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n(.*))?$", content, re.DOTALL)
+    if not match:
+        return {}, content.strip(), False
+
+    yaml_text = match.group(1)
+    body_text = (match.group(2) or "").strip()
+    try:
+        loaded = yaml.safe_load(yaml_text) or {}
+    except Exception:
+        return (None, body_text, True) if strict_yaml else ({}, body_text, True)
+
+    if not isinstance(loaded, dict):
+        return (None, body_text, True) if strict_yaml else ({}, body_text, True)
+    return loaded, body_text, True
 
 
 def parse_recipe_markdown_text(
@@ -164,30 +221,16 @@ def parse_recipe_markdown_text(
     strict_yaml: bool = False,
 ) -> Recipe | None:
     """Parse raw Markdown + YAML frontmatter in memory into a validated Recipe."""
-    frontmatter_match = re.match(r"^---\s*\r?\n(.*?)\r?\n---\s*(?:\r?\n(.*))?$", content, re.DOTALL)
-    if frontmatter_match:
-        yaml_text = frontmatter_match.group(1)
-        body_text = (frontmatter_match.group(2) or "").strip()
-        try:
-            data = yaml.safe_load(yaml_text) or {}
-        except Exception:
-            if strict_yaml:
-                return None
-            data = {}
-    else:
-        data = {}
-        body_text = content.strip()
+    data, body_text, has_frontmatter = _extract_frontmatter(content, strict_yaml)
+    if data is None:
+        return None
 
-    if not isinstance(data, dict):
-        if strict_yaml:
-            return None
-        data = {}
-
+    data.setdefault("id", fallback_slug)
     if not data.get("id"):
         data["id"] = fallback_slug
     if not data.get("title"):
         data["title"] = fallback_slug.replace("-", " ").title()
-    if not data.get("chef_notes") and body_text and not frontmatter_match:
+    if not data.get("chef_notes") and body_text and not has_frontmatter:
         data["chef_notes"] = body_text
 
     try:
@@ -199,14 +242,16 @@ def parse_recipe_markdown_text(
 
 
 def parse_recipe_markdown(filepath: Path) -> Recipe | None:
-    """Lee un archivo .md con YAML Frontmatter y devuelve un objeto Recipe validado."""
+    """Read and validate a recipe Markdown file with YAML frontmatter."""
     if not filepath.exists():
         return None
-    content = filepath.read_text(encoding="utf-8")
-    return parse_recipe_markdown_text(content, fallback_slug=filepath.stem)
+    return parse_recipe_markdown_text(
+        filepath.read_text(encoding="utf-8"), fallback_slug=filepath.stem
+    )
 
 
 def list_recipes() -> list[Recipe]:
+    """List all recipe Markdown files sorted by filename."""
     ensure_directories()
     recipes: list[Recipe] = []
     for path in sorted(RECIPES_DIR.glob("*.md")):
@@ -217,28 +262,33 @@ def list_recipes() -> list[Recipe]:
 
 
 def get_recipe(recipe_id: str) -> Recipe | None:
+    """Load a single recipe Markdown file by slug."""
     ensure_directories()
-    path = RECIPES_DIR / f"{recipe_id}.md"
-    return parse_recipe_markdown(path)
+    return parse_recipe_markdown(RECIPES_DIR / f"{recipe_id}.md")
+
+
+def _allocate_markdown_slug(title: str, previous_id: str | None) -> str:
+    """Generate a unique filename slug for a recipe Markdown file."""
+    base_slug = slugify(title)
+    candidate = base_slug
+    counter = 2
+    while (RECIPES_DIR / f"{candidate}.md").exists() and candidate != previous_id:
+        candidate = f"{base_slug}-{counter}"
+        counter += 1
+    return candidate
 
 
 def save_recipe(recipe: Recipe, previous_id: str | None = None) -> Recipe:
+    """Persist a Recipe as Markdown + YAML frontmatter on disk."""
     ensure_directories()
     now_iso = datetime.now().strftime("%Y-%m-%d %H:%M")
     if not recipe.id:
-        base_slug = slugify(recipe.title)
-        candidate = base_slug
-        counter = 2
-        while (RECIPES_DIR / f"{candidate}.md").exists() and candidate != previous_id:
-            candidate = f"{base_slug}-{counter}"
-            counter += 1
-        recipe.id = candidate
+        recipe.id = _allocate_markdown_slug(recipe.title, previous_id)
 
     if not recipe.created_at:
         recipe.created_at = now_iso
     recipe.updated_at = now_iso
 
-    # Ordenar pasos consecutivos
     for idx, step in enumerate(recipe.steps, start=1):
         step.order = idx
 
@@ -247,22 +297,22 @@ def save_recipe(recipe: Recipe, previous_id: str | None = None) -> Recipe:
         if old_path.exists():
             old_path.unlink()
 
-    target_path = RECIPES_DIR / f"{recipe.id}.md"
-    md_text = render_recipe_markdown(recipe)
-    target_path.write_text(md_text, encoding="utf-8")
+    (RECIPES_DIR / f"{recipe.id}.md").write_text(render_recipe_markdown(recipe), encoding="utf-8")
     return recipe
 
 
 def delete_recipe(recipe_id: str) -> bool:
+    """Delete a recipe Markdown file by slug."""
     ensure_directories()
     target_path = RECIPES_DIR / f"{recipe_id}.md"
-    if target_path.exists():
-        target_path.unlink()
-        return True
-    return False
+    if not target_path.exists():
+        return False
+    target_path.unlink()
+    return True
 
 
 def load_utensils() -> list[UtensilCatalogItem]:
+    """Load utensils catalog from YAML file."""
     ensure_directories()
     if not UTENSILS_FILE.exists():
         return []
@@ -271,6 +321,7 @@ def load_utensils() -> list[UtensilCatalogItem]:
 
 
 def save_utensils(items: list[UtensilCatalogItem]) -> list[UtensilCatalogItem]:
+    """Save utensils catalog to YAML file."""
     ensure_directories()
     for item in items:
         if not item.id:

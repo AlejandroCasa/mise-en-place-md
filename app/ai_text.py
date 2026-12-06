@@ -45,6 +45,32 @@ def resolve_ai_api_key(configured_key: str) -> str:
     return os.getenv("GEMINI_API_KEY", "").strip()
 
 
+def _clean_items(values: list[str] | None, limit: int) -> str:
+    """Join non-empty stripped values up to limit as comma-separated prose."""
+    if not values:
+        return ""
+    cleaned = [item.strip() for item in values if item.strip()]
+    return ", ".join(cleaned[:limit])
+
+
+def _format_context_block(
+    *,
+    title: str,
+    category: str,
+    techniques: list[str] | None,
+    ingredients: list[str] | None,
+) -> str:
+    """Format recipe metadata lines for the culinary prompt context."""
+    entries = (
+        ("Plato", title.strip()),
+        ("Categoría", category.strip()),
+        ("Técnicas", _clean_items(techniques, 8)),
+        ("Ingredientes principales", _clean_items(ingredients, 12)),
+    )
+    lines = [f"- {label}: {val}" for label, val in entries if val]
+    return "\n".join(lines) if lines else "- Sin contexto adicional"
+
+
 def build_improvement_prompt(
     *,
     field: ImproveField,
@@ -55,21 +81,12 @@ def build_improvement_prompt(
     ingredients: list[str] | None = None,
 ) -> str:
     """Build a concise, context-aware Spanish culinary editing prompt."""
-    context_lines: list[str] = []
-    if title.strip():
-        context_lines.append(f"- Plato: {title.strip()}")
-    if category.strip():
-        context_lines.append(f"- Categoría: {category.strip()}")
-    if techniques:
-        clean_techs = [t.strip() for t in techniques if t.strip()]
-        if clean_techs:
-            context_lines.append(f"- Técnicas: {', '.join(clean_techs[:8])}")
-    if ingredients:
-        clean_ings = [i.strip() for i in ingredients if i.strip()]
-        if clean_ings:
-            context_lines.append(f"- Ingredientes principales: {', '.join(clean_ings[:12])}")
-
-    context_block = "\n".join(context_lines) if context_lines else "- Sin contexto adicional"
+    context_block = _format_context_block(
+        title=title,
+        category=category,
+        techniques=techniques,
+        ingredients=ingredients,
+    )
     instruction = _FIELD_INSTRUCTIONS[field]
     source_text = (
         text.strip()
@@ -83,6 +100,21 @@ def build_improvement_prompt(
         f"Contexto de la receta:\n{context_block}\n\n"
         f"Texto original del usuario:\n{source_text}"
     )
+
+
+def _extract_gemini_text(raw: str) -> str:
+    """Parse and validate Gemini generateContent JSON payload."""
+    try:
+        data = json.loads(raw)
+        candidates = data.get("candidates") or []
+        parts = candidates[0]["content"]["parts"]
+        improved = "".join(str(p.get("text", "")) for p in parts).strip()
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise AIProviderError("Respuesta inesperada de Gemini API.") from exc
+
+    if not improved:
+        raise AIProviderError("Gemini API devolvió una respuesta vacía.")
+    return improved
 
 
 def improve_culinary_text(
@@ -117,24 +149,15 @@ def improve_culinary_text(
         techniques=techniques,
         ingredients=ingredients,
     )
-
-    url = f"{base}/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.5,
-            "maxOutputTokens": 320,
-        },
+        "generationConfig": {"temperature": 0.5, "maxOutputTokens": 320},
     }
-    body_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        url=url,
-        data=body_bytes,
+        url=f"{base}/models/{model}:generateContent",
+        data=json.dumps(payload).encode("utf-8"),
         method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": resolved_key,
-        },
+        headers={"Content-Type": "application/json", "x-goog-api-key": resolved_key},
     )
 
     try:
@@ -147,15 +170,4 @@ def improve_culinary_text(
     except urllib.error.URLError as exc:
         raise AIProviderError("No se pudo conectar con Gemini API.") from exc
 
-    try:
-        data = json.loads(raw)
-        candidates = data.get("candidates") or []
-        parts = candidates[0]["content"]["parts"]
-        improved = "".join(str(p.get("text", "")) for p in parts).strip()
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
-        raise AIProviderError("Respuesta inesperada de Gemini API.") from exc
-
-    if not improved:
-        raise AIProviderError("Gemini API devolvió una respuesta vacía.")
-
-    return improved, model
+    return _extract_gemini_text(raw), model

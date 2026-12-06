@@ -4,6 +4,7 @@
 
 import * as api from "./api.js";
 import { ICONS, WINE_TYPE_ES } from "./constants.js";
+import { renderPrintableMenuCardHtml } from "./print-sheet.js";
 import { escapeHtml, formatDuration, formatNumber, state } from "./state.js";
 
 // ----------------------------------------------------------------------------
@@ -387,6 +388,11 @@ function renderMenuPlanResult(plan) {
 
   return `
     ${economicsHtml}
+    <div style="display:flex;justify-content:flex-end;" class="no-print">
+      <button type="button" data-action="print-menu-card" class="btn btn-secondary btn-sm" title="Imprimir Tarjeta de Servicio Mise en Place A4">
+        ${ICONS.print} <span>Imprimir Tarjeta Mise en Place (A4)</span>
+      </button>
+    </div>
     <div class="planner-result-grid">
       <div>
         <div class="section-heading-row" style="margin-bottom:10px;">
@@ -403,6 +409,19 @@ function renderMenuPlanResult(plan) {
       </div>
     </div>
   `;
+}
+
+export function printMenuServiceCard() {
+  if (!state.menuPlanResult) {
+    alert("Calcula primero el plan de servicio del menú.");
+    return;
+  }
+  const host = document.getElementById("menu-print-card-container");
+  if (host) {
+    host.innerHTML = renderPrintableMenuCardHtml(state.menuPlanResult, state.allRecipes);
+  }
+  document.body.dataset.printTarget = "menu";
+  window.print();
 }
 
 // ----------------------------------------------------------------------------

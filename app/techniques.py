@@ -167,6 +167,8 @@ _NORMALIZATION_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
 )
 
+_ORDER_MAP: dict[str, int] = {name: idx for idx, name in enumerate(CANONICAL_TECHNIQUES)}
+
 
 def _strip_accents(value: str) -> str:
     """Return lowercase ASCII-folded text for accent-insensitive keyword matching."""
@@ -174,36 +176,30 @@ def _strip_accents(value: str) -> str:
     return "".join(ch for ch in normalized if not unicodedata.combining(ch)).lower()
 
 
+def _resolve_technique_matches(text: str) -> list[str]:
+    """Map one free-text technique entry to matching canonical entries or itself."""
+    exact = _CANONICAL_INDEX.get(text.lower())
+    if exact is not None:
+        return [exact]
+    folded = _strip_accents(text)
+    hits = [
+        canonical
+        for canonical, keywords in _NORMALIZATION_RULES
+        if any(kw in folded for kw in keywords)
+    ]
+    return hits or [text]
+
+
 def normalize_technique_list(raw_techniques: list[str]) -> list[str]:
     """Map free-text technique labels to canonical taxonomy entries (preserving order, deduped)."""
     matched: list[str] = []
     seen: set[str] = set()
-
     for raw in raw_techniques:
         text = raw.strip()
         if not text:
             continue
-
-        exact = _CANONICAL_INDEX.get(text.lower())
-        if exact is not None:
-            if exact not in seen:
-                seen.add(exact)
-                matched.append(exact)
-            continue
-
-        folded = _strip_accents(text)
-        hit_any = False
-        for canonical, keywords in _NORMALIZATION_RULES:
-            if any(kw in folded for kw in keywords):
-                if canonical not in seen:
-                    seen.add(canonical)
-                    matched.append(canonical)
-                hit_any = True
-
-        if not hit_any and text not in seen:
-            seen.add(text)
-            matched.append(text)
-
-    # Sort canonical entries in catalog order first, then any remaining custom entries
-    order_map = {name: idx for idx, name in enumerate(CANONICAL_TECHNIQUES)}
-    return sorted(matched, key=lambda item: (order_map.get(item, 999), item.lower()))
+        for entry in _resolve_technique_matches(text):
+            if entry not in seen:
+                seen.add(entry)
+                matched.append(entry)
+    return sorted(matched, key=lambda item: (_ORDER_MAP.get(item, 999), item.lower()))

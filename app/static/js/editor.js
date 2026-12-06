@@ -11,7 +11,7 @@ import {
   WINE_TYPE_ES,
 } from "./constants.js";
 import { escapeHtml, state } from "./state.js";
-import { renderEmptyState, renderRecipeDetail } from "./views.js";
+import { renderEmptyState, renderRecipeDetail } from "./recipe-detail.js";
 
 export function openDraftInEditor(draft) {
   state.editingOriginalId = null;
