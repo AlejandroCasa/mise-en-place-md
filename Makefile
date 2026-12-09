@@ -12,7 +12,7 @@ dev-pg:
 	uv run uvicorn app.main:app --host 127.0.0.1 --port $${MISE_PORT:-8001} --reload
 
 test:
-	uv run pytest --cov-fail-under=85
+	uv run pytest --cov-fail-under=90
 	node --test tests/frontend/frontend.test.mjs
 
 check:
@@ -28,7 +28,7 @@ check:
 	gitleaks detect --no-banner
 	zizmor .github/workflows/
 	conftest test Dockerfile --policy policy/docker.rego
-	uv run pytest --cov-fail-under=85
+	uv run pytest --cov-fail-under=90
 	node --test tests/frontend/frontend.test.mjs
 
 check-container:

@@ -89,8 +89,8 @@ repos:
         pass_filenames: false
 
       - id: pytest
-        name: pytest (Unit & Integration Suite >=85% Cov)
-        entry: uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=85
+        name: pytest (Unit & Integration Suite >=90% Cov)
+        entry: uv run --no-sync pytest --cov=app --cov-report=term-missing --cov-fail-under=90
         language: system
         stages: [pre-push]
         pass_filenames: false

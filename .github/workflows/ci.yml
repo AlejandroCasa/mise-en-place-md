@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   backend-quality-gates:
-    name: L2 Backend QA, Strict Typing, Complexity, SAST/SCA & Coverage (>=85%)
+    name: L2 Backend QA, Strict Typing, Complexity, SAST/SCA & Coverage (>=90%)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -56,8 +56,8 @@ jobs:
       - name: Workflow security audit (Zizmor)
         run: uvx zizmor .github/workflows/
 
-      - name: Run test suite with zero warnings and >=85% coverage (Pytest)
-        run: uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=85
+      - name: Run test suite with zero warnings and >=90% coverage (Pytest)
+        run: uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90
 
   frontend-tests:
     name: Frontend Native ES Modules, A4 Print & XSS Guard Tests
