@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
-from app.ai_text import build_improvement_prompt, improve_culinary_text
+from app.ai_text import ai_quota_tracker, build_improvement_prompt, improve_culinary_text
 from app.database import settings
 from app.main import app
 from app.techniques import CANONICAL_TECHNIQUES, normalize_technique_list
@@ -90,7 +90,7 @@ def test_improve_text_calls_gemini_and_returns_improved_prose(monkeypatch: Any) 
     assert "Arroz meloso" in prompt
     assert "Nacrado / Sofrito" in prompt
 
-    fake_response_bytes = json.dumps(
+    fake_response_text = json.dumps(
         {
             "candidates": [
                 {
@@ -104,14 +104,20 @@ def test_improve_text_calls_gemini_and_returns_improved_prose(monkeypatch: Any) 
                 }
             ]
         }
-    ).encode("utf-8")
+    )
 
     mock_resp = MagicMock()
-    mock_resp.read.return_value = fake_response_bytes
-    mock_resp.__enter__.return_value = mock_resp
-    mock_resp.__exit__.return_value = False
+    mock_resp.status_code = 200
+    mock_resp.text = fake_response_text
+    mock_resp.headers = {}
 
-    with patch("app.ai_text.urllib.request.urlopen", return_value=mock_resp):
+    mock_client = MagicMock()
+    mock_client.post.return_value = mock_resp
+    mock_client.__enter__.return_value = mock_client
+    mock_client.__exit__.return_value = False
+
+    ai_quota_tracker.reset()
+    with patch("app.ai_text.httpx.Client", return_value=mock_client):
         improved, model = improve_culinary_text(
             field="subtitle",
             text="arroz con setas",
@@ -124,7 +130,7 @@ def test_improve_text_calls_gemini_and_returns_improved_prose(monkeypatch: Any) 
 
     monkeypatch.setattr(settings, "ai_api_key", "test-key-123")
     with (
-        patch("app.ai_text.urllib.request.urlopen", return_value=mock_resp),
+        patch("app.ai_text.httpx.Client", return_value=mock_client),
         TestClient(app) as client,
     ):
         res = client.post(
@@ -138,6 +144,7 @@ def test_improve_text_calls_gemini_and_returns_improved_prose(monkeypatch: Any) 
             == "Grano nacrado en sofrito profundo y ligado con boletus salteados."
         )
         assert data["model"] == settings.ai_model
+    ai_quota_tracker.reset()
 
 
 def test_wine_suggestion_preview_and_prefer_tags() -> None:

@@ -2,6 +2,11 @@
 // Mise en Place MD — Recipe Detail Sheet, Pairing Strip, Kitchen Stage & Cost
 // ============================================================================
 
+import {
+  getRecipeAllergens,
+  renderAllergenBadgesHtml,
+  renderSubstitutionGuideHtml,
+} from "./allergens.js";
 import { ICONS, RESOLUTION_SOURCE_ES, WINE_TYPE_ES } from "./constants.js";
 import { renderPrintableRecipeSheetHtml } from "./print-sheet.js";
 import {
@@ -380,6 +385,8 @@ export function renderRecipeDetail(recipe) {
     (recipe.timings?.prep_minutes || 0) + (recipe.timings?.cook_minutes || 0);
   const totalMin = activeMin + (recipe.timings?.rest_minutes || 0);
   const wineSuggestion = state.wineSuggestionCache.get(recipe.id) || null;
+  const allergens = getRecipeAllergens(recipe, state.allRecipes);
+  const substitutionsHtml = renderSubstitutionGuideHtml(recipe.substitutions || []);
 
   const printSheetHtml = renderPrintableRecipeSheetHtml(recipe, {
     allRecipes: state.allRecipes,
@@ -447,6 +454,11 @@ export function renderRecipeDetail(recipe) {
             `
                 : ""
             }
+            <div class="sheet-allergens" aria-label="Alérgenos obligatorios EU-14">
+              <span class="allergen-kicker">Alérgenos EU-14</span>
+              ${renderAllergenBadgesHtml(allergens, { showEmpty: true })}
+              ${recipe.allergen_overrides?.notes ? `<span class="allergen-override-note">${escapeHtml(recipe.allergen_overrides.notes)}</span>` : ""}
+            </div>
           </div>
 
           ${
@@ -629,6 +641,7 @@ export function renderRecipeDetail(recipe) {
                 )
                 .join("")}
             </div>
+            ${substitutionsHtml}
           </section>
 
           ${

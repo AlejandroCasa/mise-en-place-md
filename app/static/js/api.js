@@ -132,3 +132,21 @@ export async function quickCaptureRecipe(rawText, category = "Principal", save =
     body: JSON.stringify({ raw_text: rawText, category, save }),
   });
 }
+
+export async function exportBundleZip() {
+  return fetch("/api/export/bundle");
+}
+
+export async function importBundleZip(file) {
+  const formData = new FormData();
+  formData.append("file", file);
+  return fetch("/api/import/bundle", { method: "POST", body: formData });
+}
+
+export async function fetchPairingLinks() {
+  return fetch("/api/pairing/links");
+}
+
+export async function syncPairingLinks() {
+  return fetch("/api/pairing/sync", { method: "POST" });
+}

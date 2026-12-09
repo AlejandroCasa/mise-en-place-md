@@ -351,6 +351,7 @@ def test_modular_frontend_es_assets_and_zero_inline_handlers(
         assert forbidden not in html.lower()
 
     for module_name in (
+        "allergens.js",
         "constants.js",
         "state.js",
         "api.js",
@@ -360,6 +361,7 @@ def test_modular_frontend_es_assets_and_zero_inline_handlers(
         "print-sheet.js",
         "recipe-detail.js",
         "modals.js",
+        "shopping.js",
         "views.js",
         "planner.js",
         "editor.js",

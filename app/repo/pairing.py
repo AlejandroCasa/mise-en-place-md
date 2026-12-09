@@ -20,6 +20,7 @@ from app.db_models import (
 from app.models import (
     DishRecipeLinkRequest,
     DishRecipeLinkResponse,
+    PairingLinkListItem,
     RecipeWineSuggestion,
 )
 from app.pairing_cellar import (
@@ -77,6 +78,14 @@ WINE_TYPE_LABELS_ES: dict[str, str] = {
     "Fortified": "Generoso / Fortificado",
     "Rose": "Rosado",
 }
+
+# Explicit cross-slug curated dish-to-recipe bindings supplementing exact slug matches.
+# Format: (dish_slug, recipe_slug, is_primary, confidence)
+CURATED_DISH_RECIPE_BINDINGS: tuple[tuple[str, str, bool, str], ...] = (
+    ("carrilleras-ibericas", "arroz-meloso-carrillera-setas", False, "0.880"),
+    ("risotto-funghi-porcini", "hongos-boletus-yema", False, "0.820"),
+    ("burrata-pugliese", "escalivada-catalana", False, "0.750"),
+)
 
 
 def percentile(sorted_values: list[float], pct: float) -> float:
@@ -365,3 +374,31 @@ def link_dish_to_recipe_in_session(
         match_source=link.match_source,
         confidence=float(link.confidence),
     )
+
+
+def list_dish_recipe_links_in_session(session: Session) -> list[PairingLinkListItem]:
+    """List persisted pairing.dish_recipe_links joined with Vinum Pulse dishes and recipes."""
+    stmt = (
+        select(DishRecipeLinkRecord, DishRecord, RecipeRecord)
+        .join(DishRecord, DishRecord.id == DishRecipeLinkRecord.dish_id)
+        .join(RecipeRecord, RecipeRecord.id == DishRecipeLinkRecord.recipe_id)
+        .order_by(
+            DishRecipeLinkRecord.is_primary.desc(),
+            DishRecord.category.asc(),
+            DishRecord.name.asc(),
+        )
+    )
+    rows = session.execute(stmt).all()
+    return [
+        PairingLinkListItem(
+            dish_slug=dish.slug,
+            dish_name=dish.name,
+            dish_category=dish.category,
+            recipe_slug=recipe.slug,
+            recipe_title=recipe.title,
+            is_primary=bool(link.is_primary),
+            match_source=link.match_source,
+            confidence=float(link.confidence),
+        )
+        for link, dish, recipe in rows
+    ]

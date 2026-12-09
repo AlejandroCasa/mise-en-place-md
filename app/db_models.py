@@ -75,6 +75,9 @@ class RecipeRecord(Base):
     chef_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     cover_photo_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
     gallery: Mapped[list[dict[str, Any]]] = mapped_column(JsonDocType, default=list, nullable=False)
+    allergen_overrides: Mapped[dict[str, Any]] = mapped_column(
+        JsonDocType, default=dict, nullable=False
+    )
     search_tsv: Mapped[str | None] = mapped_column(
         TSVectorType,
         FetchedValue(),

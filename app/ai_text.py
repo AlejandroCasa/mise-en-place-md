@@ -1,23 +1,80 @@
-"""Google Gemini text-improvement helper for technical culinary descriptions."""
+"""Hardened Google Gemini text-improvement helper with httpx, anti-SSRF, retries, and FinOps quota."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
-import urllib.error
-import urllib.request
+import threading
+import time
+from collections.abc import Callable
+from datetime import UTC, date, datetime
 from typing import Literal
+from urllib.parse import urlsplit
+
+import httpx
 
 ImproveField = Literal["subtitle", "plating_notes", "chef_notes"]
 
+DEFAULT_AI_ALLOWED_HOSTS: frozenset[str] = frozenset({"generativelanguage.googleapis.com"})
+_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+_BLOCKED_HOSTNAMES: frozenset[str] = frozenset({"localhost", "localhost.localdomain"})
+
 
 class AIConfigurationError(RuntimeError):
-    """Raised when the Gemini API key or configuration is missing."""
+    """Raised when the Gemini API key or base URL fails security configuration checks."""
 
 
 class AIProviderError(RuntimeError):
-    """Raised when the upstream Gemini API returns an error or invalid payload."""
+    """Raised when the upstream Gemini API returns an error, redirect, or invalid payload."""
 
+
+class AIQuotaExceededError(RuntimeError):
+    """Raised when the configured MISE_AI_DAILY_LIMIT FinOps daily cap is exhausted."""
+
+
+class DailyAIQuotaTracker:
+    """Thread-safe UTC daily call counter enforcing FinOps MISE_AI_DAILY_LIMIT."""
+
+    def __init__(self, date_provider: Callable[[], date] | None = None) -> None:
+        self._date_provider = date_provider or (lambda: datetime.now(UTC).date())
+        self._lock = threading.Lock()
+        self._day: date = self._date_provider()
+        self._used: int = 0
+
+    def _roll_day_locked(self) -> None:
+        today = self._date_provider()
+        if today != self._day:
+            self._day = today
+            self._used = 0
+
+    def reset(self) -> None:
+        """Clear accumulated daily usage (for test isolation)."""
+        with self._lock:
+            self._day = self._date_provider()
+            self._used = 0
+
+    def snapshot(self) -> int:
+        """Return count of AI requests consumed in the active UTC day."""
+        with self._lock:
+            self._roll_day_locked()
+            return self._used
+
+    def consume(self, daily_limit: int) -> int:
+        """Atomically reserve one daily slot or raise AIQuotaExceededError."""
+        cap = max(0, int(daily_limit))
+        with self._lock:
+            self._roll_day_locked()
+            if self._used >= cap:
+                raise AIQuotaExceededError(
+                    f"Cuota diaria de IA FinOps alcanzada ({self._used}/{cap} peticiones hoy UTC). "
+                    "Ajusta MISE_AI_DAILY_LIMIT si necesitas ampliar el límite."
+                )
+            self._used += 1
+            return self._used
+
+
+ai_quota_tracker = DailyAIQuotaTracker()
 
 _FIELD_INSTRUCTIONS: dict[ImproveField, str] = {
     "subtitle": (
@@ -43,6 +100,61 @@ def resolve_ai_api_key(configured_key: str) -> str:
     if configured_key and configured_key.strip():
         return configured_key.strip()
     return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def _is_forbidden_ip_or_host(hostname: str) -> bool:
+    """Reject loopback, link-local, private IP literals, and internal hostnames."""
+    clean = hostname.strip().lower().rstrip(".")
+    if not clean or clean in _BLOCKED_HOSTNAMES or clean.endswith((".local", ".internal")):
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(clean)
+    except ValueError:
+        return False
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def _extract_validated_hostname(api_base_url: str) -> tuple[str, str]:
+    """Verify HTTPS scheme and absence of URL credentials, queries, or fragments."""
+    raw = (api_base_url or "").strip().rstrip("/")
+    parsed = urlsplit(raw)
+    if parsed.scheme.lower() != "https":
+        raise AIConfigurationError("MISE_AI_API_BASE_URL debe usar HTTPS.")
+    disallowed_parts = (parsed.username, parsed.password, parsed.query, parsed.fragment)
+    if not parsed.netloc or any(disallowed_parts):
+        raise AIConfigurationError("MISE_AI_API_BASE_URL contiene componentes no permitidos.")
+    return raw, (parsed.hostname or "").strip().lower()
+
+
+def _resolve_allowed_hosts(allowed_hosts: frozenset[str] | None) -> frozenset[str]:
+    """Return normalized host allowlist or module default."""
+    if allowed_hosts is None:
+        return DEFAULT_AI_ALLOWED_HOSTS
+    return frozenset(h.strip().lower() for h in allowed_hosts if h.strip())
+
+
+def validate_ai_base_url(
+    api_base_url: str,
+    allowed_hosts: frozenset[str] | None = None,
+) -> str:
+    """Enforce HTTPS, no credentials/query/fragment, no private IPs, and strict host allowlist."""
+    raw, hostname = _extract_validated_hostname(api_base_url)
+    if _is_forbidden_ip_or_host(hostname):
+        raise AIConfigurationError(
+            "MISE_AI_API_BASE_URL bloqueada por política anti-SSRF (host o IP privada no permitida)."
+        )
+    if hostname not in _resolve_allowed_hosts(allowed_hosts):
+        raise AIConfigurationError(
+            f"Host '{hostname}' no está en la allowlist permitida de MISE_AI_ALLOWED_HOSTS."
+        )
+    return raw
 
 
 def _clean_items(values: list[str] | None, limit: int) -> str:
@@ -117,6 +229,58 @@ def _extract_gemini_text(raw: str) -> str:
     return improved
 
 
+def _compute_retry_delay(
+    response: httpx.Response | None,
+    attempt: int,
+    base_backoff: float,
+) -> float:
+    """Compute bounded backoff delay respecting small numeric Retry-After headers."""
+    if response is not None:
+        raw_after = str(response.headers.get("Retry-After", "")).strip()
+        if raw_after.isdigit():
+            return float(min(2.0, float(raw_after)))
+    return float(min(2.0, max(0.0, float(base_backoff)) * (2**attempt)))
+
+
+def _post_with_retries(
+    *,
+    url: str,
+    payload: dict[str, object],
+    headers: dict[str, str],
+    timeout_seconds: float,
+    max_retries: int,
+    retry_backoff_seconds: float,
+) -> str:
+    """Execute POST via httpx without redirects, retrying boundedly on 429/5xx."""
+    attempts = max(1, int(max_retries) + 1)
+    with httpx.Client(timeout=timeout_seconds, follow_redirects=False) as client:
+        for attempt in range(attempts):
+            try:
+                resp = client.post(url, json=payload, headers=headers)
+            except httpx.HTTPError as exc:
+                if attempt + 1 >= attempts:
+                    raise AIProviderError("No se pudo conectar con Gemini API.") from exc
+                delay = _compute_retry_delay(None, attempt, retry_backoff_seconds)
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+
+            if 300 <= resp.status_code < 400:
+                raise AIProviderError("Redirección HTTP bloqueada por política anti-SSRF.")
+            if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < attempts:
+                delay = _compute_retry_delay(resp, attempt, retry_backoff_seconds)
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            if resp.status_code >= 400:
+                raise AIProviderError(
+                    f"Error de Gemini API (HTTP {resp.status_code}). Revisa tu clave o cuota."
+                )
+            return resp.text
+
+    raise AIProviderError("No se pudo obtener respuesta válida de Gemini API.")
+
+
 def improve_culinary_text(
     *,
     field: ImproveField,
@@ -124,22 +288,27 @@ def improve_culinary_text(
     api_key: str,
     model: str = "gemini-2.5-flash",
     api_base_url: str = "https://generativelanguage.googleapis.com/v1beta",
+    allowed_hosts: frozenset[str] | None = None,
+    daily_limit: int = 50,
+    quota_tracker: DailyAIQuotaTracker | None = None,
     title: str = "",
     category: str = "",
     techniques: list[str] | None = None,
     ingredients: list[str] | None = None,
     timeout_seconds: float = 20.0,
+    max_retries: int = 2,
+    retry_backoff_seconds: float = 0.25,
 ) -> tuple[str, str]:
-    """Call Google Gemini generateContent API and return (improved_text, model_used)."""
+    """Call Google Gemini generateContent API safely via httpx and return (improved_text, model_used)."""
     resolved_key = resolve_ai_api_key(api_key)
     if not resolved_key:
         raise AIConfigurationError(
             "Falta configurar MISE_AI_API_KEY (o GEMINI_API_KEY) en el archivo .env para usar 'Mejora mi texto'."
         )
 
-    base = api_base_url.rstrip("/")
-    if not base.startswith("https://"):
-        raise AIConfigurationError("MISE_AI_API_BASE_URL debe usar HTTPS.")
+    base = validate_ai_base_url(api_base_url, allowed_hosts=allowed_hosts)
+    tracker = quota_tracker or ai_quota_tracker
+    tracker.consume(daily_limit)
 
     prompt = build_improvement_prompt(
         field=field,
@@ -149,25 +318,16 @@ def improve_culinary_text(
         techniques=techniques,
         ingredients=ingredients,
     )
-    payload = {
+    payload: dict[str, object] = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {"temperature": 0.5, "maxOutputTokens": 320},
     }
-    req = urllib.request.Request(
+    raw = _post_with_retries(
         url=f"{base}/models/{model}:generateContent",
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
+        payload=payload,
         headers={"Content-Type": "application/json", "x-goog-api-key": resolved_key},
+        timeout_seconds=timeout_seconds,
+        max_retries=max_retries,
+        retry_backoff_seconds=retry_backoff_seconds,
     )
-
-    try:
-        with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:  # nosec B310
-            raw = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        raise AIProviderError(
-            f"Error de Gemini API (HTTP {exc.code}). Revisa tu clave o cuota."
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise AIProviderError("No se pudo conectar con Gemini API.") from exc
-
     return _extract_gemini_text(raw), model

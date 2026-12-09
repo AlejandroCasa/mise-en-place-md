@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, inspect, select, text
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
+from app.allergens import enrich_recipe_allergens, parse_exclude_allergens
 from app.database import Base
 from app.db_models import (
     RecipeRecord,
@@ -21,6 +22,8 @@ from app.models import (
     DishRecipeLinkResponse,
     MenuPlanRequest,
     MenuPlanResponse,
+    PairingLinkListItem,
+    PairingSyncResponse,
     Recipe,
     RecipeWineSuggestion,
     UtensilCatalogItem,
@@ -43,6 +46,7 @@ from app.repo.pairing import (
     ResolutionSource,
     build_wine_suggestion,
     link_dish_to_recipe_in_session,
+    list_dish_recipe_links_in_session,
     resolve_dominant_wine_type,
     resolve_tag_affinity,
 )
@@ -72,6 +76,32 @@ def _clean_opt(value: str | None) -> str | None:
     return stripped or None
 
 
+def _ensure_schema_columns(db_engine: Engine) -> None:
+    """Apply idempotent column additions when upgrading pre-0004 databases."""
+    insp = inspect(db_engine)
+    if db_engine.dialect.name == "postgresql":
+        if insp.has_table("recipes", schema="culinary"):
+            with db_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE culinary.recipes "
+                        "ADD COLUMN IF NOT EXISTS allergen_overrides jsonb NOT NULL DEFAULT '{}'::jsonb"
+                    )
+                )
+        return
+
+    if insp.has_table("recipes"):
+        cols = {col["name"] for col in insp.get_columns("recipes")}
+        if "allergen_overrides" not in cols:
+            with db_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE recipes "
+                        "ADD COLUMN allergen_overrides JSON NOT NULL DEFAULT '{}'"
+                    )
+                )
+
+
 class RecipeRepository:
     """Relational persistence and Vinum Pulse pairing service for Mise en Place MD."""
 
@@ -86,6 +116,7 @@ class RecipeRepository:
         """Create schema tables if absent (SQLite/fresh DB) and seed initial data."""
         if db_engine.dialect.name == "sqlite":
             Base.metadata.create_all(bind=db_engine)
+        _ensure_schema_columns(db_engine)
 
         with self._session_factory() as session:
             seed_default_affinities(session, DEFAULT_AFFINITY_RULES)
@@ -105,6 +136,20 @@ class RecipeRepository:
             ),
         )
 
+    def _load_dag_lookup(self, session: Session, recipes: list[Recipe]) -> dict[str, Recipe]:
+        """Load full recipe graph only when any recipe references sub-recipes."""
+        if not any(r.subrecipes for r in recipes):
+            return {r.id: r for r in recipes if r.id}
+        all_rows = session.scalars(self._recipe_query()).all()
+        return {row.slug: record_to_recipe(row) for row in all_rows}
+
+    def _enrich_recipes(self, session: Session, recipes: list[Recipe]) -> list[Recipe]:
+        """Populate recursive EU-14 allergens and substitution guide on recipes."""
+        if not recipes:
+            return []
+        dag_map = self._load_dag_lookup(session, recipes)
+        return [enrich_recipe_allergens(recipe, recipes_by_slug=dag_map) for recipe in recipes]
+
     def list_recipes(
         self,
         q: str | None = None,
@@ -117,14 +162,16 @@ class RecipeRepository:
         tested: bool | None = None,
         ing_include: str | None = None,
         ing_exclude: str | None = None,
+        exclude_allergen: str | None = None,
         sort_by: RecipeSortBy | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> list[Recipe]:
-        """List recipes with server-side FTS/GIN search, filters, and sorting."""
+        """List recipes with server-side FTS/GIN search, allergen DAG filters, and sorting."""
         q_clean = _clean_opt(q)
         tag_clean = _clean_opt(tag)
         tech_clean = _clean_opt(technique)
+        excluded_codes = parse_exclude_allergens(exclude_allergen)
         effective_sort: str = sort_by or ("relevance" if q_clean else "title_asc")
 
         with self._session_factory() as session:
@@ -142,7 +189,7 @@ class RecipeRepository:
             runner = (
                 query_recipes_postgres if dialect_name == "postgresql" else query_recipes_sqlite
             )
-            return runner(
+            raw_recipes = runner(
                 session,
                 stmt,
                 q_clean=q_clean,
@@ -151,14 +198,24 @@ class RecipeRepository:
                 sort_by=effective_sort,
                 limit=limit,
                 offset=offset,
+                apply_pagination=not bool(excluded_codes),
             )
+            enriched = self._enrich_recipes(session, raw_recipes)
+            if not excluded_codes:
+                return enriched
+            filtered = [
+                rec for rec in enriched if not ({a.code for a in rec.allergens} & excluded_codes)
+            ]
+            return filtered[offset : offset + limit]
 
     def get_recipe(self, slug: str) -> Recipe | None:
         """Fetch a single recipe by its URL-safe slug."""
         with self._session_factory() as session:
             stmt = self._recipe_query().where(RecipeRecord.slug == slug)
             row = session.scalars(stmt).first()
-            return record_to_recipe(row) if row is not None else None
+            if row is None:
+                return None
+            return self._enrich_recipes(session, [record_to_recipe(row)])[0]
 
     def save_recipe(
         self,
@@ -174,6 +231,7 @@ class RecipeRepository:
                     self._recipe_query,
                     previous_slug=previous_slug,
                 )
+                auto_link_matching_dishes_in_session(session)
                 session.commit()
             except Exception:
                 session.rollback()
@@ -181,7 +239,7 @@ class RecipeRepository:
             reloaded = session.scalars(
                 self._recipe_query().where(RecipeRecord.id == saved.id)
             ).one()
-            return record_to_recipe(reloaded)
+            return self._enrich_recipes(session, [record_to_recipe(reloaded)])[0]
 
     def delete_recipe(self, slug: str) -> bool:
         """Delete a recipe by slug."""
@@ -204,7 +262,7 @@ class RecipeRepository:
             refreshed = session.scalars(
                 self._recipe_query().where(RecipeRecord.id == record.id)
             ).one()
-            return record_to_recipe(refreshed)
+            return self._enrich_recipes(session, [record_to_recipe(refreshed)])[0]
 
     def list_utensils(self) -> list[UtensilCatalogItem]:
         """List all utensils ordered by category and name."""
@@ -236,6 +294,42 @@ class RecipeRepository:
         """Bind a Vinum Pulse dish slug to a Mise en Place recipe slug."""
         with self._session_factory() as session:
             return link_dish_to_recipe_in_session(session, payload)
+
+    def list_dish_recipe_links(self) -> list[PairingLinkListItem]:
+        """List all persisted dish-to-recipe bridge links."""
+        with self._session_factory() as session:
+            return list_dish_recipe_links_in_session(session)
+
+    def sync_curated_dish_links(self) -> PairingSyncResponse:
+        """Idempotently create missing curated dish-to-recipe links and return totals."""
+        with self._session_factory() as session:
+            created = auto_link_matching_dishes_in_session(session)
+            session.commit()
+            total = len(list_dish_recipe_links_in_session(session))
+            return PairingSyncResponse(created=created, total_links=total)
+
+    def get_metrics_counts(self) -> tuple[int, int, int]:
+        """Return (main_recipes_count, subrecipes_count, tested_recipes_count)."""
+        with self._session_factory() as session:
+            main_count = int(
+                session.scalar(
+                    select(func.count(RecipeRecord.id)).where(RecipeRecord.is_subrecipe.is_(False))
+                )
+                or 0
+            )
+            sub_count = int(
+                session.scalar(
+                    select(func.count(RecipeRecord.id)).where(RecipeRecord.is_subrecipe.is_(True))
+                )
+                or 0
+            )
+            tested_count = int(
+                session.scalar(
+                    select(func.count(RecipeRecord.id)).where(RecipeRecord.tested.is_(True))
+                )
+                or 0
+            )
+            return main_count, sub_count, tested_count
 
     def suggest_wine_for_recipe(
         self,

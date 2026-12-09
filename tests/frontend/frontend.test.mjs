@@ -227,6 +227,8 @@ test("kitchen step ingredient matcher, food costing, and pantry term extractor w
 
 test("split ES modules export expected domain functions and styles include A4 print media rules", () => {
   const expectedModules = [
+    "allergens.js",
+    "shopping.js",
     "filters.js",
     "recipe-list.js",
     "recipe-detail.js",
@@ -388,4 +390,116 @@ test("printable A4 kitchen sheet explodes sub-recipes, preserves scaling, highli
   assert.ok(menuHtml.includes("PASE 21:30"));
   assert.ok(menuHtml.includes("Arroz Albufera"));
   assert.ok(menuHtml.includes("Puntos Críticos Térmicos del Menú"));
+});
+
+test("EU-14 allergen inference, overrides, DAG aggregation, and substitution rendering work in JS", async () => {
+  const allergensMod = await import("../../app/static/js/allergens.js");
+  assert.equal(allergensMod.EU_14_ALLERGENS.length, 14);
+
+  const subRecipe = {
+    id: "fumet-test",
+    title: "Fumet de Rape",
+    ingredients: [
+      { name: "Espinas de rape", amount: 500, unit: "g" },
+      { name: "Mantequilla", amount: 30, unit: "g" },
+    ],
+    subrecipes: [],
+  };
+  const mainRecipe = {
+    id: "arroz-test",
+    title: "Arroz Marinero",
+    ingredients: [
+      { name: "Arroz bomba", amount: 300, unit: "g" },
+      { name: "Gamba roja", amount: 8, unit: "ud" },
+      { name: "Nuez moscada", amount: 1, unit: "pizca" },
+    ],
+    subrecipes: [{ recipe_id: "fumet-test", name: "Fumet de Rape", amount: 800, unit: "ml" }],
+    allergen_overrides: { include: ["celery"], exclude: ["milk"] },
+  };
+
+  const resolved = allergensMod.inferClientAllergensForRecipe(mainRecipe, [subRecipe, mainRecipe]);
+  const codes = resolved.map((a) => a.code);
+  assert.deepEqual(codes, ["crustaceans", "fish", "celery"]);
+  assert.ok(!codes.includes("nuts"));
+  assert.ok(!codes.includes("milk"));
+
+  const badgesHtml = allergensMod.renderAllergenBadgesHtml(resolved, { compact: false });
+  assert.ok(badgesHtml.includes("CRU · Crustáceos"));
+  assert.ok(badgesHtml.includes("Base DAG: Fumet de Rape"));
+  assert.ok(badgesHtml.includes("Override manual del chef"));
+
+  const emptyBadges = allergensMod.renderAllergenBadgesHtml([], { showEmpty: true });
+  assert.ok(emptyBadges.includes("Sin alérgenos EU-14"));
+
+  const menuAllergens = allergensMod.aggregateMenuAllergens(
+    [{ recipe_slug: "arroz-test", allergens: resolved }],
+    [subRecipe, mainRecipe]
+  );
+  assert.equal(menuAllergens.length, 3);
+
+  const subsHtml = allergensMod.renderSubstitutionGuideHtml([
+    {
+      ingredient_name: "Mantequilla",
+      allergen_code: "milk",
+      allergen_label: "Lácteos",
+      substitute: "AOVE suave",
+      ratio: "80% del peso",
+      notes: "Emulsionar en frío",
+      source_recipe: "Fumet de Rape",
+    },
+  ]);
+  assert.ok(subsHtml.includes("Guía de Sustituciones Validadas (1)"));
+  assert.ok(subsHtml.includes("AOVE suave"));
+
+  const params = buildRecipeQueryParams({ excludeAllergen: "gluten", cookableToday: true });
+  assert.equal(params.get("exclude_allergen"), "gluten");
+  assert.equal(params.get("cookable"), "true");
+});
+
+test("shopping unit normalization, aisle grouping, localStorage pantry, and Markdown/WhatsApp exports work", async () => {
+  const shoppingMod = await import("../../app/static/js/shopping.js");
+  assert.deepEqual(shoppingMod.normalizeShoppingUnit(1.5, "kg"), { amount: 1.5, unit: "kg" });
+  assert.deepEqual(shoppingMod.normalizeShoppingUnit(1500, "g"), { amount: 1.5, unit: "kg" });
+  assert.deepEqual(shoppingMod.normalizeShoppingUnit(25, "cl"), { amount: 250, unit: "ml" });
+  assert.deepEqual(shoppingMod.normalizeShoppingUnit(2500, "ml"), { amount: 2.5, unit: "l" });
+  assert.equal(shoppingMod.classifyMarketAisle("Solomillo de ternera"), "Carnicería y Charcutería");
+  assert.equal(shoppingMod.classifyMarketAisle("Ingrediente Raro"), "Otros");
+
+  const items = [
+    { name: "Arroz bomba", total_amount: 400, unit: "g" },
+    { name: "Carrillera ibérica", total_amount: 1.2, unit: "kg", aisle: "Carnicería y Charcutería" },
+  ];
+  const groups = shoppingMod.groupShoppingListByAisle(items);
+  assert.equal(groups[0].aisle, "Carnicería y Charcutería");
+  assert.equal(groups[1].aisle, "Despensa, Especias y Secos");
+
+  const storeMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (storeMap.has(k) ? storeMap.get(k) : null),
+    setItem: (k, v) => storeMap.set(k, v),
+  };
+
+  const riceKey = shoppingMod.makeShoppingItemKey(items[0]);
+  let checked = shoppingMod.loadPantryCheckedSet(mockStorage);
+  assert.equal(checked.size, 0);
+  checked = shoppingMod.togglePantryCheckedKey(checked, riceKey, mockStorage);
+  assert.ok(checked.has(riceKey));
+  const reloaded = shoppingMod.loadPantryCheckedSet(mockStorage);
+  assert.ok(reloaded.has(riceKey));
+
+  const md = shoppingMod.formatShoppingListMarkdown(items, reloaded, {
+    serviceTime: "21:30",
+    guestCount: 4,
+  });
+  assert.ok(md.includes("## Lista de Compra · Atelier Culinario · Pase 21:30 · 4 com."));
+  assert.ok(md.includes("- [x] **400 g** Arroz bomba"));
+  assert.ok(md.includes("- [ ] **1.2 kg** Carrillera ibérica"));
+
+  const wa = shoppingMod.formatShoppingListWhatsApp(items, reloaded, {
+    serviceTime: "21:30",
+    guestCount: 4,
+  });
+  assert.ok(wa.includes("*Carnicería y Charcutería*"));
+  assert.ok(!wa.includes("Arroz bomba"));
+  assert.ok(wa.includes("Omitidos 1 ingredientes ya disponibles en despensa"));
 });

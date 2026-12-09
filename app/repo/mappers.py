@@ -16,6 +16,7 @@ from app.db_models import (
     UtensilRecord,
 )
 from app.models import (
+    AllergenOverrides,
     GalleryPhoto,
     Ingredient,
     IterationEntry,
@@ -89,6 +90,13 @@ def _map_ingredients(rows: list[RecipeIngredientRecord]) -> list[Ingredient]:
     ]
 
 
+def _validate_allergen_overrides(raw: dict[str, Any] | None) -> AllergenOverrides:
+    """Validate stored JSON allergen_overrides safely."""
+    if not raw or not isinstance(raw, dict):
+        return AllergenOverrides()
+    return AllergenOverrides.model_validate(raw)
+
+
 def record_to_recipe(record: RecipeRecord) -> Recipe:
     """Map a SQLAlchemy RecipeRecord with loaded relations into a Pydantic Recipe."""
     return Recipe(
@@ -121,6 +129,7 @@ def record_to_recipe(record: RecipeRecord) -> Recipe:
         iterations=_validate_models(record.iterations, IterationEntry),
         cover_photo=record.cover_photo_url,
         gallery=_validate_models(record.gallery, GalleryPhoto),
+        allergen_overrides=_validate_allergen_overrides(record.allergen_overrides),
         created_at=record.created_at.strftime("%Y-%m-%d %H:%M"),
         updated_at=record.updated_at.strftime("%Y-%m-%d %H:%M"),
     )

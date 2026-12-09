@@ -3,6 +3,7 @@
 // ============================================================================
 
 import * as api from "./api.js";
+import { EU_14_ALLERGENS } from "./allergens.js";
 import { CANONICAL_TECHNIQUES } from "./constants.js";
 import { renderRecipeList } from "./recipe-list.js";
 import {
@@ -94,6 +95,18 @@ export function populateFilterDropdowns() {
       .map((t) => `<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`)
       .join("");
   techSelect.value = currentTech;
+
+  const allergenSelect = document.getElementById("filter-exclude-allergen");
+  if (allergenSelect) {
+    const currentAllergen = allergenSelect.value;
+    allergenSelect.innerHTML =
+      `<option value="">Ninguno</option>` +
+      EU_14_ALLERGENS.map(
+        (a) =>
+          `<option value="${escapeHtml(a.code)}">Sin ${escapeHtml(a.label)} (${escapeHtml(a.short_code)})</option>`
+      ).join("");
+    allergenSelect.value = currentAllergen;
+  }
 }
 
 export function readFiltersFromDOM() {
@@ -105,6 +118,7 @@ export function readFiltersFromDOM() {
       document.getElementById("filter-tested-only")?.checked || false,
     ingInclude: document.getElementById("filter-ing-include")?.value || "",
     ingExclude: document.getElementById("filter-ing-exclude")?.value || "",
+    excludeAllergen: document.getElementById("filter-exclude-allergen")?.value || "",
     category: document.getElementById("filter-category")?.value || "",
     subType: document.getElementById("filter-subrecipe")?.value || "all",
     utensilId: document.getElementById("filter-utensil")?.value || "",
@@ -136,6 +150,7 @@ export async function applyFilters() {
       filters.testedOnly ||
       filters.ingInclude ||
       filters.ingExclude ||
+      filters.excludeAllergen ||
       filters.category ||
       filters.subType !== "all" ||
       filters.utensilId ||
@@ -199,6 +214,7 @@ export async function resetAllFilters() {
     ["filter-search", ""],
     ["filter-ing-include", ""],
     ["filter-ing-exclude", ""],
+    ["filter-exclude-allergen", ""],
     ["filter-category", ""],
     ["filter-subrecipe", "all"],
     ["filter-utensil", ""],

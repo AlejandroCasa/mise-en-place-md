@@ -32,6 +32,9 @@ export const state = {
   menuPlanCourses: [],
   menuPlanServiceTime: "21:00",
   menuPlanResult: null,
+  pantryCheckedKeys: new Set(),
+  pairingLinks: [],
+  bundleStatusMessage: "",
   iterationCompareA: 0,
   iterationCompareB: 1,
 };
@@ -83,6 +86,8 @@ export function buildRecipeQueryParams(filters = {}) {
   if (ingInclude) params.set("ing_include", ingInclude);
   const ingExclude = (filters.ingExclude || "").trim();
   if (ingExclude) params.set("ing_exclude", ingExclude);
+  const excludeAllergen = (filters.excludeAllergen || "").trim();
+  if (excludeAllergen) params.set("exclude_allergen", excludeAllergen);
   if (filters.category) params.set("category", filters.category);
   if (filters.subType === "main") params.set("is_subrecipe", "false");
   else if (filters.subType === "sub") params.set("is_subrecipe", "true");
@@ -107,6 +112,7 @@ export function filterAndSortRecipes(recipes, filters, utensils = state.utensils
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const excludeAllergen = (filters.excludeAllergen || "").trim().toLowerCase();
   const cat = filters.category || "";
   const subType = filters.subType || "all";
   const utensilId = filters.utensilId || "";
@@ -166,6 +172,9 @@ export function filterAndSortRecipes(recipes, filters, utensils = state.utensils
       return false;
     }
     if (technique && !(r.techniques || []).includes(technique)) return false;
+    if (excludeAllergen && (r.allergens || []).some((a) => String(a.code || "").toLowerCase() === excludeAllergen)) {
+      return false;
+    }
 
     return true;
   });

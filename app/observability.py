@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.metrics import metrics_registry, resolve_route_label
+
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
 
@@ -71,7 +73,14 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         try:
             response = await call_next(request)
         except Exception:
-            duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+            elapsed = time.perf_counter() - started
+            duration_ms = round(elapsed * 1000.0, 2)
+            metrics_registry.record_http_request(
+                method=request.method,
+                route=resolve_route_label(request.scope, request.url.path),
+                status_code=500,
+                duration_seconds=elapsed,
+            )
             app_logger.exception(
                 "Unhandled request error",
                 extra={
@@ -86,7 +95,14 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             request_id_var.reset(token)
             raise
 
-        duration_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        elapsed = time.perf_counter() - started
+        duration_ms = round(elapsed * 1000.0, 2)
+        metrics_registry.record_http_request(
+            method=request.method,
+            route=resolve_route_label(request.scope, request.url.path),
+            status_code=response.status_code,
+            duration_seconds=elapsed,
+        )
         response.headers["X-Request-ID"] = req_id
         app_logger.info(
             "HTTP request completed",

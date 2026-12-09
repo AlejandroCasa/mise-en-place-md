@@ -7,6 +7,7 @@ from typing import Protocol
 
 from sqlalchemy.orm import Session
 
+from app.allergens import aggregate_menu_allergens, enrich_recipe_allergens
 from app.costing import compute_ingredient_cost, compute_recipe_food_cost
 from app.models import (
     MenuCourseSummary,
@@ -17,6 +18,12 @@ from app.models import (
     RecipeWineSuggestion,
     ShoppingListItem,
     WineSuggestionItem,
+)
+from app.shopping import (
+    MARKET_AISLE_ORDER,
+    classify_market_aisle,
+    format_display_qty,
+    normalize_qty_and_unit,
 )
 
 
@@ -36,9 +43,13 @@ class PlannerRepository(Protocol):
 class _ShoppingBucket:
     name: str
     unit: str
+    aisle: str = "Otros"
     total_amount: float | None = None
     sources: set[str] = field(default_factory=set)
     estimated_cost: float | None = None
+
+
+_AISLE_RANK: dict[str, int] = {aisle: idx for idx, aisle in enumerate(MARKET_AISLE_ORDER)}
 
 
 def _subtract_clock_minutes(service_time: str, offset_minutes: int) -> str:
@@ -49,40 +60,24 @@ def _subtract_clock_minutes(service_time: str, offset_minutes: int) -> str:
     return f"{target // 60:02d}:{target % 60:02d}"
 
 
-def _normalize_qty_and_unit(amount: float | None, unit: str) -> tuple[float | None, str]:
-    """Normalize g/kg and ml/l units cleanly so shopping list rows aggregate seamlessly."""
-    clean_unit = (unit or "").strip().lower() or "ud"
-    if amount is None:
-        return None, clean_unit
-    if clean_unit == "kg":
-        return amount * 1000.0, "g"
-    if clean_unit == "l":
-        return amount * 1000.0, "ml"
-    return amount, clean_unit
-
-
-def _format_display_qty(amount: float | None, unit: str) -> tuple[float | None, str]:
-    """Convert large gram/ml totals back to kg/l when >= 1000."""
-    if amount is None:
-        return None, unit
-    if unit == "g" and amount >= 1000.0:
-        return round(amount / 1000.0, 2), "kg"
-    if unit == "ml" and amount >= 1000.0:
-        return round(amount / 1000.0, 2), "l"
-    return round(amount, 2), unit
-
-
 def _accumulate_recipe_ingredients(
     recipe: Recipe,
     scale_factor: float,
     buckets: dict[tuple[str, str], _ShoppingBucket],
 ) -> None:
-    """Aggregate scaled ingredients and costs from a single recipe into shopping buckets."""
+    """Aggregate scaled ingredients and costs from a single recipe into aisle-grouped buckets."""
     for ing in recipe.ingredients:
         raw_amt = float(ing.amount) * scale_factor if ing.amount is not None else None
-        norm_amt, norm_unit = _normalize_qty_and_unit(raw_amt, ing.unit)
+        norm_amt, norm_unit = normalize_qty_and_unit(raw_amt, ing.unit)
         key = (ing.name.strip().lower(), norm_unit)
-        bucket = buckets.setdefault(key, _ShoppingBucket(name=ing.name.strip(), unit=norm_unit))
+        bucket = buckets.setdefault(
+            key,
+            _ShoppingBucket(
+                name=ing.name.strip(),
+                unit=norm_unit,
+                aisle=classify_market_aisle(ing.name),
+            ),
+        )
         bucket.sources.add(recipe.title)
         if norm_amt is not None:
             bucket.total_amount = (bucket.total_amount or 0.0) + norm_amt
@@ -109,12 +104,15 @@ def _explode_recipe_dag(
     timeline_steps: list[MenuTimelineStep],
     service_time: str,
     visited: set[str],
+    dag_recipes: dict[str, Recipe],
     is_root: bool,
 ) -> None:
     """Recursively collect scaled ingredients and sub-recipe prep steps across the DAG."""
     if recipe.id in visited:
         return
     visited.add(recipe.id)
+    if recipe.id:
+        dag_recipes[recipe.id] = recipe
     _accumulate_recipe_ingredients(recipe, scale_factor, buckets)
 
     if not is_root:
@@ -147,6 +145,7 @@ def _explode_recipe_dag(
             timeline_steps=timeline_steps,
             service_time=service_time,
             visited=visited,
+            dag_recipes=dag_recipes,
             is_root=False,
         )
 
@@ -240,15 +239,20 @@ def _append_course_timeline(
 
 
 def _build_shopping_list(buckets: dict[tuple[str, str], _ShoppingBucket]) -> list[ShoppingListItem]:
-    """Convert aggregated ingredient buckets into sorted ShoppingListItem contracts."""
+    """Convert aggregated ingredient buckets into aisle-ordered ShoppingListItem contracts."""
     items: list[ShoppingListItem] = []
-    for bucket in sorted(buckets.values(), key=lambda b: b.name.lower()):
-        disp_amt, disp_unit = _format_display_qty(bucket.total_amount, bucket.unit)
+    ordered_buckets = sorted(
+        buckets.values(),
+        key=lambda b: (_AISLE_RANK.get(b.aisle, 99), b.name.lower()),
+    )
+    for bucket in ordered_buckets:
+        disp_amt, disp_unit = format_display_qty(bucket.total_amount, bucket.unit)
         items.append(
             ShoppingListItem(
                 name=bucket.name,
                 total_amount=disp_amt,
                 unit=disp_unit,
+                aisle=bucket.aisle,
                 sources=sorted(bucket.sources),
                 estimated_cost_eur=(
                     round(bucket.estimated_cost, 2) if bucket.estimated_cost is not None else None
@@ -299,9 +303,10 @@ def _plan_single_course(
     service_time: str,
     buckets: dict[tuple[str, str], _ShoppingBucket],
     timeline_steps: list[MenuTimelineStep],
+    dag_recipes: dict[str, Recipe],
     vinum_base_url: str,
-) -> tuple[MenuCourseSummary, float | None, WineSuggestionItem | None]:
-    """Plan one course: explode DAG, compute food cost, resolve wine, and add timeline steps."""
+) -> tuple[MenuCourseSummary, float | None, WineSuggestionItem | None, Recipe]:
+    """Plan one course: explode DAG, compute food cost, allergens, wine, and timeline steps."""
     recipe = repo.get_recipe(recipe_slug)
     if recipe is None:
         raise ValueError(f"Receta '{recipe_slug}' no encontrada.")
@@ -317,8 +322,10 @@ def _plan_single_course(
         timeline_steps,
         service_time,
         set(),
+        dag_recipes,
         True,
     )
+    resolved_recipe = enrich_recipe_allergens(recipe, recipes_by_slug=dag_recipes)
     course_food_cost, priced = compute_recipe_food_cost(recipe, scale_factor=scale_factor)
     wine = _resolve_course_wine(repo, recipe.id, vinum_base_url)
     _append_course_timeline(recipe, wine, idx, service_time, timeline_steps)
@@ -331,8 +338,9 @@ def _plan_single_course(
         food_cost_eur=course_food_cost if priced > 0 else None,
         wine=wine,
         subrecipes_used=sorted(set(subrecipes_used)),
+        allergens=resolved_recipe.allergens,
     )
-    return summary, (course_food_cost if priced > 0 else None), wine
+    return summary, (course_food_cost if priced > 0 else None), wine, resolved_recipe
 
 
 def build_multi_course_plan(
@@ -345,13 +353,15 @@ def build_multi_course_plan(
     buckets: dict[tuple[str, str], _ShoppingBucket] = {}
     timeline_steps: list[MenuTimelineStep] = []
     courses_out: list[MenuCourseSummary] = []
+    course_recipes: list[Recipe] = []
+    dag_recipes: dict[str, Recipe] = {}
 
     total_food_cost = 0.0
     any_food_cost = False
     seen_wines: dict[str, float] = {}
 
     for idx, item in enumerate(payload.courses, start=1):
-        summary, course_food_cost, wine = _plan_single_course(
+        summary, course_food_cost, wine, course_recipe = _plan_single_course(
             idx,
             item.recipe_slug,
             item.servings,
@@ -359,9 +369,11 @@ def build_multi_course_plan(
             payload.service_time,
             buckets,
             timeline_steps,
+            dag_recipes,
             vinum_base_url,
         )
         courses_out.append(summary)
+        course_recipes.append(course_recipe)
         if course_food_cost is not None:
             total_food_cost += course_food_cost
             any_food_cost = True
@@ -383,6 +395,7 @@ def build_multi_course_plan(
     guest_count, food_total, total_wine_cost, combined_total, cost_per_guest = (
         _summarize_menu_totals(courses_out, seen_wines, total_food_cost, any_food_cost)
     )
+    menu_allergens = aggregate_menu_allergens(course_recipes, recipes_by_slug=dag_recipes)
 
     return MenuPlanResponse(
         service_time=payload.service_time,
@@ -390,6 +403,7 @@ def build_multi_course_plan(
         courses=courses_out,
         shopping_list=_build_shopping_list(buckets),
         timeline=timeline_steps,
+        allergens=menu_allergens,
         total_food_cost_eur=food_total,
         total_wine_cost_eur=total_wine_cost,
         total_menu_cost_eur=combined_total,

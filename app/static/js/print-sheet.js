@@ -2,6 +2,7 @@
 // Mise en Place MD — Editorial A4 Printable Kitchen Sheet & Service Card
 // ============================================================================
 
+import { aggregateMenuAllergens, getRecipeAllergens } from "./allergens.js";
 import {
   escapeHtml,
   formatDuration,
@@ -349,6 +350,12 @@ export function renderPrintableRecipeSheetHtml(
   const wineLine = wineSuggestion?.recommended_wine
     ? `<div class="print-wine-line"><strong>Maridaje Vinum Pulse:</strong> ${escapeHtml(wineSuggestion.recommended_wine.name)} (${escapeHtml(String(wineSuggestion.recommended_wine.vintage))}) · ${formatNumber(wineSuggestion.recommended_wine.serving_temp_c)} °C · Copa ${escapeHtml(wineSuggestion.recommended_wine.glass_type)}</div>`
     : "";
+  const allergens = getRecipeAllergens(recipe, allRecipes);
+  const allergensLine = `<div class="print-allergen-line font-mono"><strong>Alérgenos EU-14:</strong> ${
+    allergens.length > 0
+      ? escapeHtml(allergens.map((a) => `${a.short_code} (${a.label})`).join(" · "))
+      : "Sin alérgenos EU-14 declarados"
+  }</div>`;
 
   return `
     <section class="a4-print-sheet print-only-recipe" aria-label="Ficha técnica imprimible A4">
@@ -367,6 +374,7 @@ export function renderPrintableRecipeSheetHtml(
           <span>Dif: ${recipe.difficulty}/5</span>
         </div>
         ${wineLine}
+        ${allergensLine}
       </header>
 
       ${ccpHtml}
@@ -465,6 +473,16 @@ export function renderPrintableMenuCardHtml(plan, allRecipes = []) {
     ccpEntries.push(...collectThermalCCPs(rec, exploded));
   }
 
+  const menuAllergens =
+    Array.isArray(plan.allergens) && plan.allergens.length > 0
+      ? plan.allergens
+      : aggregateMenuAllergens(plan.courses, allRecipes);
+  const menuAllergensLine = `<div class="print-allergen-line font-mono"><strong>Alérgenos EU-14 Menú:</strong> ${
+    menuAllergens.length > 0
+      ? escapeHtml(menuAllergens.map((a) => `${a.short_code} (${a.label})`).join(" · "))
+      : "Sin alérgenos EU-14 declarados"
+  }</div>`;
+
   return `
     <section class="a4-print-sheet print-only-menu" aria-label="Tarjeta de servicio Mise en Place A4">
       <header class="print-header">
@@ -479,6 +497,7 @@ export function renderPrintableMenuCardHtml(plan, allRecipes = []) {
           <span>Hitos cronograma: ${(plan.timeline || []).length}</span>
           ${plan.cost_per_guest_eur !== null ? `<span>Coste / com.: ${formatNumber(plan.cost_per_guest_eur)} €</span>` : ""}
         </div>
+        ${menuAllergensLine}
       </header>
 
       <section class="print-block">

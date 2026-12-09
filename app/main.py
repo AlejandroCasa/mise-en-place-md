@@ -4,21 +4,37 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from app.ai_text import AIConfigurationError, AIProviderError, improve_culinary_text
+from app.ai_text import (
+    AIConfigurationError,
+    AIProviderError,
+    AIQuotaExceededError,
+    ai_quota_tracker,
+    improve_culinary_text,
+)
+from app.allergens import enrich_recipe_allergens
+from app.bundle import (
+    BundleSecurityError,
+    BundleTooLargeError,
+    export_recipes_bundle,
+    import_recipes_bundle,
+)
 from app.capture import parse_quick_capture_text
 from app.costing import build_recipe_cost_summary
 from app.database import SessionLocal, engine, settings
+from app.metrics import metrics_registry
 from app.models import (
+    BundleImportResponse,
     CellarBottleRecipesResponse,
     CellarBottleSummary,
     DishRecipeLinkRequest,
@@ -27,6 +43,8 @@ from app.models import (
     ImproveTextResponse,
     MenuPlanRequest,
     MenuPlanResponse,
+    PairingLinkListItem,
+    PairingSyncResponse,
     QuickCaptureRequest,
     Recipe,
     RecipeCostSummary,
@@ -48,7 +66,7 @@ from app.storage import (
     render_recipe_markdown,
 )
 from app.techniques import CANONICAL_TECHNIQUES
-from app.upload_security import process_image_upload
+from app.upload_security import process_image_upload, read_bounded_upload
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 repository = RecipeRepository(session_factory=SessionLocal)
@@ -126,6 +144,20 @@ def healthz() -> dict[str, str]:
     return {"status": "ok", "database_backend": engine.dialect.name}
 
 
+@app.get("/metrics")
+def prometheus_metrics() -> PlainTextResponse:
+    """Expose deterministic Prometheus 0.0.4 metrics with bounded route cardinality."""
+    payload = metrics_registry.render_prometheus(
+        provider=repository,
+        ai_quota_used=ai_quota_tracker.snapshot(),
+        ai_quota_limit=settings.ai_daily_limit,
+    )
+    return PlainTextResponse(
+        content=payload,
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 @app.get("/api/recipes", response_model=list[Recipe])
 def api_list_recipes(
     q: str | None = Query(
@@ -153,6 +185,10 @@ def api_list_recipes(
     ing_exclude: str | None = Query(
         default=None, description="Comma-separated excluded ingredient terms"
     ),
+    exclude_allergen: str | None = Query(
+        default=None,
+        description="Comma-separated EU-14 allergen codes or Spanish names to exclude recursively across sub-recipe DAGs",
+    ),
     sort_by: Annotated[
         RecipeSortBy | None,
         Query(
@@ -162,7 +198,9 @@ def api_list_recipes(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[Recipe]:
-    """Return paginated recipes with server-side FTS search, filters, and sorting."""
+    """Return paginated recipes with server-side FTS search, allergen DAG exclusion, filters, and sorting."""
+    if exclude_allergen and exclude_allergen.strip():
+        metrics_registry.record_allergen_filter_query()
     return repository.list_recipes(
         q=q,
         category=category,
@@ -174,6 +212,7 @@ def api_list_recipes(
         tested=tested,
         ing_include=ing_include,
         ing_exclude=ing_exclude,
+        exclude_allergen=exclude_allergen,
         sort_by=sort_by,
         limit=limit,
         offset=offset,
@@ -210,13 +249,17 @@ def api_put_recipe_markdown(recipe_id: str, payload: RawMarkdownPayload) -> Reci
         raise HTTPException(status_code=400, detail="No se pudo parsear el archivo Markdown")
     if not parsed.id:
         parsed.id = recipe_id
-    return repository.save_recipe(parsed, previous_slug=recipe_id)
+    saved = repository.save_recipe(parsed, previous_slug=recipe_id)
+    metrics_registry.record_recipe_mutation("import_md")
+    return saved
 
 
 @app.post("/api/recipes", response_model=Recipe)
 def api_create_recipe(recipe: Recipe) -> Recipe:
     """Create a new technical recipe in PostgreSQL."""
-    return repository.save_recipe(recipe)
+    saved = repository.save_recipe(recipe)
+    metrics_registry.record_recipe_mutation("create")
+    return saved
 
 
 @app.put("/api/recipes/{recipe_id}", response_model=Recipe)
@@ -224,7 +267,9 @@ def api_update_recipe(recipe_id: str, recipe: Recipe) -> Recipe:
     """Update an existing recipe by slug."""
     if not recipe.id:
         recipe.id = recipe_id
-    return repository.save_recipe(recipe, previous_slug=recipe_id)
+    saved = repository.save_recipe(recipe, previous_slug=recipe_id)
+    metrics_registry.record_recipe_mutation("update")
+    return saved
 
 
 @app.patch("/api/recipes/{recipe_id}/tested", response_model=Recipe)
@@ -233,6 +278,7 @@ def api_set_recipe_tested(recipe_id: str, payload: RecipeTestedUpdate) -> Recipe
     updated = repository.set_recipe_tested(recipe_id, payload.tested)
     if updated is None:
         raise HTTPException(status_code=404, detail="Receta no encontrada")
+    metrics_registry.record_recipe_mutation("tested")
     return updated
 
 
@@ -252,15 +298,25 @@ def api_improve_text(payload: ImproveTextRequest) -> ImproveTextResponse:
             api_key=settings.ai_api_key,
             model=settings.ai_model,
             api_base_url=settings.ai_api_base_url,
+            allowed_hosts=settings.ai_allowed_hosts_set,
+            daily_limit=settings.ai_daily_limit,
+            timeout_seconds=settings.ai_timeout_seconds,
+            max_retries=settings.ai_max_retries,
             title=payload.title,
             category=payload.category,
             techniques=payload.techniques,
             ingredients=payload.ingredients,
         )
+    except AIQuotaExceededError as exc:
+        metrics_registry.record_ai_request("quota_exceeded")
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     except AIConfigurationError as exc:
+        metrics_registry.record_ai_request("config_error")
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except AIProviderError as exc:
+        metrics_registry.record_ai_request("provider_error")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    metrics_registry.record_ai_request("success")
     return ImproveTextResponse(improved_text=improved, model=model_used)
 
 
@@ -270,6 +326,7 @@ def api_delete_recipe(recipe_id: str) -> dict[str, Any]:
     deleted = repository.delete_recipe(recipe_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Receta no encontrada")
+    metrics_registry.record_recipe_mutation("delete")
     return {"ok": True, "deleted_id": recipe_id}
 
 
@@ -313,6 +370,12 @@ def api_preview_wine_suggestion(payload: WineSuggestionPreviewRequest) -> Recipe
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/pairing/links", response_model=list[PairingLinkListItem])
+def api_list_pairing_links() -> list[PairingLinkListItem]:
+    """List curated and manual bindings between Vinum Pulse dishes and Mise en Place recipes."""
+    return repository.list_dish_recipe_links()
+
+
 @app.post("/api/pairing/links", response_model=DishRecipeLinkResponse)
 def api_link_dish_to_recipe(payload: DishRecipeLinkRequest) -> DishRecipeLinkResponse:
     """Link a Vinum Pulse dish slug with a Mise en Place recipe slug."""
@@ -320,6 +383,12 @@ def api_link_dish_to_recipe(payload: DishRecipeLinkRequest) -> DishRecipeLinkRes
         return repository.link_dish_to_recipe(payload)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/pairing/sync", response_model=PairingSyncResponse)
+def api_sync_curated_pairing_links() -> PairingSyncResponse:
+    """Idempotently create missing curated dish_recipe_links bindings with Vinum Pulse."""
+    return repository.sync_curated_dish_links()
 
 
 @app.get("/api/cellar/bottles", response_model=list[CellarBottleSummary])
@@ -368,10 +437,50 @@ def api_get_recipe_cost(recipe_id: str) -> RecipeCostSummary:
 @app.post("/api/recipes/quick-capture", response_model=Recipe)
 def api_quick_capture_recipe(payload: QuickCaptureRequest) -> Recipe:
     """Parse freeform text or minimal Markdown into a draft Recipe (and optionally save)."""
-    draft = parse_quick_capture_text(payload.raw_text, default_category=payload.category)
+    draft = enrich_recipe_allergens(
+        parse_quick_capture_text(payload.raw_text, default_category=payload.category)
+    )
     if payload.save:
-        return repository.save_recipe(draft)
+        saved = repository.save_recipe(draft)
+        metrics_registry.record_recipe_mutation("create")
+        return saved
     return draft
+
+
+@app.get("/api/export/bundle")
+def api_export_bundle() -> Response:
+    """Export all recipes (.md), utensils.yaml, and iteration logs as a portable .zip bundle."""
+    recipes = repository.list_recipes(limit=500)
+    utensils = repository.list_utensils()
+    payload = export_recipes_bundle(recipes, utensils)
+    stamp = datetime.now(UTC).strftime("%Y%m%d")
+    metrics_registry.record_bundle_operation("export", "success")
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="mise-en-place-bundle-{stamp}.zip"'},
+    )
+
+
+@app.post("/api/import/bundle", response_model=BundleImportResponse)
+async def api_import_bundle(file: UploadFile = File(...)) -> BundleImportResponse:  # noqa: B008
+    """Restore recipes, utensils, and iterations from a zip-slip/zip-bomb hardened .zip bundle."""
+    raw_bytes = await read_bounded_upload(file, max_bytes=settings.max_bundle_upload_bytes)
+    try:
+        result = import_recipes_bundle(
+            raw_bytes,
+            repository,
+            max_compressed_bytes=settings.max_bundle_upload_bytes,
+        )
+    except BundleTooLargeError as exc:
+        metrics_registry.record_bundle_operation("import", "rejected")
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except BundleSecurityError as exc:
+        metrics_registry.record_bundle_operation("import", "rejected")
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    metrics_registry.record_bundle_operation("import", "success")
+    metrics_registry.record_recipe_mutation("bundle_import")
+    return result
 
 
 @app.get("/api/utensils", response_model=list[UtensilCatalogItem])

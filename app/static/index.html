@@ -92,6 +92,20 @@
 
         <button
           type="button"
+          data-action="open-bundle-modal"
+          class="btn btn-ghost"
+          title="Exportar o restaurar respaldo portátil .zip y sincronizar enlaces Vinum Pulse"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span class="hide-mobile">Backup</span>
+        </button>
+
+        <button
+          type="button"
           data-action="open-editor"
           class="btn btn-accent"
         >
@@ -221,6 +235,13 @@
                   <option value="">Todas</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label for="filter-exclude-allergen" class="field-label">Excluir alérgeno (EU-14 · DAG)</label>
+              <select id="filter-exclude-allergen" data-change-action="apply-filters" class="control-select">
+                <option value="">Ninguno</option>
+              </select>
             </div>
           </div>
         </details>
@@ -478,6 +499,33 @@
           <button type="button" data-action="quick-capture-preview" class="btn btn-secondary btn-sm">Abrir en editor</button>
           <button type="button" data-action="quick-capture-save" class="btn btn-accent btn-sm">Guardar borrador</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Respaldo Portátil (.zip) & Enlaces Vinum Pulse -->
+  <div
+    id="bundle-modal"
+    class="modal-backdrop is-hidden no-print"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bundle-modal-title"
+    data-backdrop-close="bundle-modal"
+  >
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="bundle-modal-title" class="modal-title">Respaldo Portátil (.zip) &amp; Vinum Pulse</h2>
+          <p class="modal-subtitle">Exporta o restaura tu recetario técnico completo y gestiona los enlaces curados con Vinum Pulse.</p>
+        </div>
+        <button type="button" data-action="close-bundle-modal" class="btn btn-ghost btn-sm" aria-label="Cerrar">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div id="bundle-modal-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <span>Empaquetado Obsidian + <code class="font-mono">pairing.dish_recipe_links</code></span>
+        <button type="button" data-action="close-bundle-modal" class="btn btn-primary btn-sm">Cerrar</button>
       </div>
     </div>
   </div>

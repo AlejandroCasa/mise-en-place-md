@@ -2758,3 +2758,301 @@ body.kitchen-mode #recipe-costing-slot {
   line-height: 1.4;
   color: var(--ink-primary, #111827);
 }
+
+/* ==========================================================================
+   W50 P1: EU-14 Allergens, Substitutions, Aisle Shopping & Zip Bundle Modal
+   ========================================================================== */
+
+.sheet-allergens {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.allergen-kicker {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-tertiary);
+  margin-right: 2px;
+}
+
+.allergen-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background-color: rgba(180, 83, 9, 0.09);
+  color: #92400e;
+  border: 1px solid rgba(180, 83, 9, 0.28);
+}
+
+.allergen-pill-dag {
+  background-color: rgba(27, 86, 168, 0.08);
+  color: var(--flame-blue);
+  border-color: var(--flame-blue-border);
+}
+
+.allergen-pill-manual {
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+  border-color: var(--thermal-border);
+}
+
+.allergen-pill-clear {
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+  border-color: var(--ready-border);
+}
+
+.allergen-override-note {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+  font-style: italic;
+}
+
+.substitution-guide {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--steel-canvas);
+}
+
+.substitution-summary {
+  list-style: none;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.substitution-summary::-webkit-details-marker {
+  display: none;
+}
+
+.substitution-list {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--hairline-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.substitution-row {
+  padding-top: 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+  padding-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.substitution-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.substitution-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.substitution-alt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.substitution-note {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.allergen-override-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 6px;
+}
+
+.allergen-override-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--steel-canvas);
+}
+
+.allergen-mode-group {
+  display: inline-flex;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.allergen-mode-btn {
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-tertiary);
+  background-color: var(--pass-surface);
+}
+
+.allergen-mode-btn.is-active {
+  background-color: var(--graphite-panel);
+  color: #ffffff;
+}
+
+.allergen-mode-btn.is-include {
+  background-color: var(--thermal-red);
+  color: #ffffff;
+}
+
+.allergen-mode-btn.is-exclude {
+  background-color: var(--ready-green);
+  color: #ffffff;
+}
+
+.menu-allergen-banner {
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--steel-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.menu-allergen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.menu-allergen-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.menu-course-allergens-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--hairline-soft);
+  padding-top: 6px;
+}
+
+.menu-course-allergen-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aisle-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aisle-group {
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background-color: var(--pass-surface);
+}
+
+.aisle-heading {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--flame-blue);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--hairline-soft);
+  margin-bottom: 4px;
+}
+
+.print-allergen-line {
+  margin-top: 4px;
+  font-size: 8.5pt;
+  color: #424f59;
+}
+
+.bundle-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.bundle-card {
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--steel-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.bundle-status-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--flame-blue-border);
+  background-color: var(--flame-blue-tint);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.bundle-links-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.bundle-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-soft);
+  background-color: var(--pass-surface);
+}
+
+@media (max-width: 720px) {
+  .bundle-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}

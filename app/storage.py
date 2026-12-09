@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from app.allergens import enrich_recipe_allergens
 from app.models import (
     Ingredient,
     IterationEntry,
@@ -156,26 +157,44 @@ def _append_iterations_section(lines: list[str], iterations: list[IterationEntry
     lines.append("")
 
 
+def _append_allergens_section(lines: list[str], recipe: Recipe) -> None:
+    """Append EU-14 allergen summary and validated substitutions section."""
+    if not recipe.allergens and not recipe.substitutions:
+        return
+    lines.append("## Alérgenos (EU-14) y Sustituciones")
+    if recipe.allergens:
+        labels = ", ".join(f"{a.label} ({a.short_code})" for a in recipe.allergens)
+        lines.append(f"- **Alérgenos presentes:** {labels}")
+    for sub in recipe.substitutions:
+        lines.append(
+            f"- **{sub.ingredient_name}** ({sub.allergen_label}): {sub.substitute} — *{sub.ratio}*"
+        )
+    lines.append("")
+
+
 def render_recipe_markdown(recipe: Recipe) -> str:
     """Render a full Obsidian-compatible Markdown (.md) document with YAML Frontmatter."""
+    enriched = (
+        recipe if (recipe.allergens or not recipe.ingredients) else enrich_recipe_allergens(recipe)
+    )
     frontmatter_str = yaml.safe_dump(
-        recipe.model_dump(),
+        enriched.model_dump(),
         allow_unicode=True,
         sort_keys=False,
         default_flow_style=False,
         width=100,
     ).strip()
 
-    lines: list[str] = ["---", frontmatter_str, "---", "", f"# {recipe.title}"]
-    if recipe.subtitle:
-        lines.append(f"*{recipe.subtitle}*")
+    lines: list[str] = ["---", frontmatter_str, "---", "", f"# {enriched.title}"]
+    if enriched.subtitle:
+        lines.append(f"*{enriched.subtitle}*")
     lines.append("")
 
-    t = recipe.timings
+    t = enriched.timings
     lines.append(
-        f"**Categoría:** {recipe.category} | "
-        f"**Dificultad:** {'★' * recipe.difficulty}{'☆' * (5 - recipe.difficulty)} ({recipe.difficulty}/5) | "
-        f"**Rendimiento:** {recipe.servings:g} {recipe.yield_unit}"
+        f"**Categoría:** {enriched.category} | "
+        f"**Dificultad:** {'★' * enriched.difficulty}{'☆' * (5 - enriched.difficulty)} ({enriched.difficulty}/5) | "
+        f"**Rendimiento:** {enriched.servings:g} {enriched.yield_unit}"
     )
     lines.append(
         f"**Tiempos:** Prep: {t.prep_minutes} min · Cocción: {t.cook_minutes} min · "
@@ -183,14 +202,15 @@ def render_recipe_markdown(recipe: Recipe) -> str:
     )
     lines.append("")
 
-    _append_utensils_section(lines, recipe.utensils)
-    _append_subrecipes_section(lines, recipe.subrecipes)
-    _append_ingredients_section(lines, recipe.ingredients)
-    _append_temperatures_section(lines, recipe.temperatures)
-    _append_steps_section(lines, recipe.steps)
-    _append_notes_section(lines, "## Emplatado y Servicio", recipe.plating_notes)
-    _append_notes_section(lines, "## Notas Técnicas del Chef", recipe.chef_notes)
-    _append_iterations_section(lines, recipe.iterations)
+    _append_utensils_section(lines, enriched.utensils)
+    _append_subrecipes_section(lines, enriched.subrecipes)
+    _append_ingredients_section(lines, enriched.ingredients)
+    _append_allergens_section(lines, enriched)
+    _append_temperatures_section(lines, enriched.temperatures)
+    _append_steps_section(lines, enriched.steps)
+    _append_notes_section(lines, "## Emplatado y Servicio", enriched.plating_notes)
+    _append_notes_section(lines, "## Notas Técnicas del Chef", enriched.chef_notes)
+    _append_iterations_section(lines, enriched.iterations)
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -234,7 +254,8 @@ def parse_recipe_markdown_text(
         data["chef_notes"] = body_text
 
     try:
-        return Recipe.model_validate(data)
+        validated = Recipe.model_validate(data)
+        return enrich_recipe_allergens(validated)
     except Exception:
         if strict_yaml:
             return None

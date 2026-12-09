@@ -4,6 +4,75 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+AllergenCode = Literal[
+    "gluten",
+    "crustaceans",
+    "eggs",
+    "fish",
+    "peanuts",
+    "soybeans",
+    "milk",
+    "nuts",
+    "celery",
+    "mustard",
+    "sesame",
+    "sulphites",
+    "lupin",
+    "molluscs",
+]
+
+
+class AllergenOverrides(BaseModel):
+    """Chef manual overrides to force-include or exclude EU-14 allergens."""
+
+    include: list[AllergenCode] = Field(
+        default_factory=list,
+        description="EU-14 allergen codes manually added by the chef",
+    )
+    exclude: list[AllergenCode] = Field(
+        default_factory=list,
+        description="EU-14 allergen codes manually excluded by the chef",
+    )
+    notes: str = Field(
+        default="",
+        description="Optional chef justification for allergen override or cross-contact note",
+    )
+
+
+class RecipeAllergen(BaseModel):
+    """Resolved EU-14 mandatory allergen entry for a recipe or menu course."""
+
+    code: AllergenCode = Field(..., description="Canonical EU-14 allergen identifier")
+    label: str = Field(..., description="Spanish human-readable allergen label")
+    short_code: str = Field(..., description="Compact 3-letter badge code")
+    source: Literal["direct", "subrecipe", "manual"] = Field(
+        default="direct",
+        description="Origin of the allergen: direct ingredient, subrecipe DAG, or manual override",
+    )
+    ingredients: list[str] = Field(
+        default_factory=list,
+        description="Ingredient names triggering this allergen",
+    )
+    subrecipes: list[str] = Field(
+        default_factory=list,
+        description="Sub-recipe titles/slugs propagating this allergen",
+    )
+
+
+class IngredientSubstitution(BaseModel):
+    """Validated culinary substitution recommendation for an allergenic ingredient."""
+
+    ingredient_name: str = Field(..., description="Original recipe ingredient name")
+    allergen_code: AllergenCode = Field(..., description="EU-14 allergen code addressed")
+    allergen_label: str = Field(..., description="Spanish label for the allergen")
+    substitute: str = Field(..., description="Validated culinary substitute")
+    ratio: str = Field(..., description="Recommended conversion ratio or scaling rule")
+    notes: str = Field(..., description="Technical behavior and kitchen execution note")
+    source_recipe: str = Field(
+        default="",
+        description="Recipe or sub-recipe title where this ingredient appears",
+    )
+
 
 class UtensilCatalogItem(BaseModel):
     id: str = Field(..., description="Slug único del utensilio, ej. 'roner-sous-vide'")
@@ -161,6 +230,18 @@ class Recipe(BaseModel):
     )
     cover_photo: str = Field(default="", description="Foto principal del plato")
     gallery: list[GalleryPhoto] = Field(default_factory=list, description="Galería de fotos")
+    allergen_overrides: AllergenOverrides = Field(
+        default_factory=AllergenOverrides,
+        description="Overrides manuales del chef sobre alérgenos EU-14",
+    )
+    allergens: list[RecipeAllergen] = Field(
+        default_factory=list,
+        description="Alérgenos EU-14 resueltos recursivamente en todo el grafo DAG",
+    )
+    substitutions: list[IngredientSubstitution] = Field(
+        default_factory=list,
+        description="Guía validada de sustituciones por ingrediente alergénico",
+    )
     created_at: str = Field(default="", description="Fecha de creación ISO")
     updated_at: str = Field(default="", description="Fecha de última modificación ISO")
 
@@ -276,6 +357,7 @@ class ShoppingListItem(BaseModel):
     name: str
     total_amount: float | None = None
     unit: str
+    aisle: str = "Otros"
     sources: list[str] = Field(default_factory=list)
     estimated_cost_eur: float | None = None
 
@@ -302,6 +384,7 @@ class MenuCourseSummary(BaseModel):
     food_cost_eur: float | None = None
     wine: WineSuggestionItem | None = None
     subrecipes_used: list[str] = Field(default_factory=list)
+    allergens: list[RecipeAllergen] = Field(default_factory=list)
 
 
 class MenuPlanResponse(BaseModel):
@@ -312,6 +395,7 @@ class MenuPlanResponse(BaseModel):
     courses: list[MenuCourseSummary]
     shopping_list: list[ShoppingListItem]
     timeline: list[MenuTimelineStep]
+    allergens: list[RecipeAllergen] = Field(default_factory=list)
     total_food_cost_eur: float | None = None
     total_wine_cost_eur: float | None = None
     total_menu_cost_eur: float | None = None
@@ -398,3 +482,33 @@ class WineSuggestionPreviewRequest(BaseModel):
     category: str = Field(default="", max_length=120)
     tags: list[str] = Field(default_factory=list)
     ingredients: list[str] = Field(default_factory=list)
+
+
+class BundleImportResponse(BaseModel):
+    """Summary returned after restoring a portable .zip backup bundle."""
+
+    recipes_imported: int
+    utensils_imported: int
+    iterations_imported: int
+    imported_recipe_slugs: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class PairingLinkListItem(BaseModel):
+    """Persisted link row joining enology.dishes and culinary.recipes."""
+
+    dish_slug: str
+    dish_name: str
+    dish_category: str
+    recipe_slug: str
+    recipe_title: str
+    is_primary: bool
+    match_source: str
+    confidence: float
+
+
+class PairingSyncResponse(BaseModel):
+    """Result of idempotent curated dish-to-recipe binding sync."""
+
+    created: int
+    total_links: int

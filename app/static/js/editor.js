@@ -3,6 +3,7 @@
 // ============================================================================
 
 import * as api from "./api.js";
+import { EU_14_ALLERGENS } from "./allergens.js";
 import {
   CANONICAL_CATEGORY_ORDER,
   CANONICAL_TECHNIQUES,
@@ -69,7 +70,11 @@ export function openRecipeEditor(recipeId = null) {
       iterations: [],
       cover_photo: "",
       gallery: [],
+      allergen_overrides: { include: [], exclude: [], notes: "" },
     };
+  }
+  if (!state.editingDraft.allergen_overrides) {
+    state.editingDraft.allergen_overrides = { include: [], exclude: [], notes: "" };
   }
   renderRecipeEditor();
 }
@@ -105,6 +110,11 @@ export function syncDraftScalarsFromDOM() {
 
   state.editingDraft.plating_notes = val("ed-plating-notes");
   state.editingDraft.chef_notes = val("ed-chef-notes");
+  state.editingDraft.allergen_overrides = {
+    include: [...(state.editingDraft.allergen_overrides?.include || [])],
+    exclude: [...(state.editingDraft.allergen_overrides?.exclude || [])],
+    notes: val("ed-allergen-notes"),
+  };
 }
 
 export function renderRecipeEditor() {
@@ -245,6 +255,33 @@ export function renderRecipeEditor() {
           <div style="display: flex; gap: 6px; margin-top: 8px; max-width: 360px;">
             <input id="ed-custom-technique" type="text" placeholder="Añadir técnica personalizada..." class="control-input" />
             <button type="button" data-action="editor-add-custom-technique" class="btn btn-secondary btn-sm">Añadir</button>
+          </div>
+        </div>
+        <div style="margin-top: 10px;">
+          <div class="field-label-row" style="margin-bottom: 6px;">
+            <span class="field-label">Alérgenos EU-14 — Override manual del Chef</span>
+          </div>
+          <div class="allergen-override-grid">
+            ${EU_14_ALLERGENS.map((alg) => {
+              const inc = (d.allergen_overrides?.include || []).includes(alg.code);
+              const exc = (d.allergen_overrides?.exclude || []).includes(alg.code);
+              const mode = inc ? "include" : exc ? "exclude" : "auto";
+              return `
+                <div class="allergen-override-cell">
+                  <span class="font-mono" style="font-size: 11px; font-weight: 600;">${escapeHtml(alg.short_code)}</span>
+                  <span style="font-size: 11.5px; color: var(--ink-secondary); flex: 1;">${escapeHtml(alg.label)}</span>
+                  <div class="allergen-mode-group">
+                    <button type="button" data-action="editor-set-allergen" data-allergen-code="${escapeHtml(alg.code)}" data-allergen-mode="auto" class="allergen-mode-btn ${mode === "auto" ? "is-active" : ""}">Auto</button>
+                    <button type="button" data-action="editor-set-allergen" data-allergen-code="${escapeHtml(alg.code)}" data-allergen-mode="include" class="allergen-mode-btn ${mode === "include" ? "is-include" : ""}">+Inc</button>
+                    <button type="button" data-action="editor-set-allergen" data-allergen-code="${escapeHtml(alg.code)}" data-allergen-mode="exclude" class="allergen-mode-btn ${mode === "exclude" ? "is-exclude" : ""}">-Exc</button>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+          <div style="margin-top: 8px;">
+            <label for="ed-allergen-notes" class="field-label">Nota de alérgenos / trazas (opcional)</label>
+            <input id="ed-allergen-notes" type="text" value="${escapeHtml(d.allergen_overrides?.notes || "")}" placeholder="Ej. Excluido lácteo tras sustituir mantequilla por AOVE" class="control-input" />
           </div>
         </div>
       </section>
@@ -655,6 +692,22 @@ export function editorAddCustomTechnique() {
   const current = new Set(state.editingDraft.techniques || []);
   current.add(clean);
   state.editingDraft.techniques = Array.from(current);
+  renderRecipeEditor();
+}
+
+export function editorSetAllergenOverride(code, mode) {
+  if (!code || !state.editingDraft) return;
+  syncDraftScalarsFromDOM();
+  const ov = state.editingDraft.allergen_overrides || { include: [], exclude: [], notes: "" };
+  const inc = new Set((ov.include || []).filter((c) => c !== code));
+  const exc = new Set((ov.exclude || []).filter((c) => c !== code));
+  if (mode === "include") inc.add(code);
+  else if (mode === "exclude") exc.add(code);
+  state.editingDraft.allergen_overrides = {
+    include: Array.from(inc),
+    exclude: Array.from(exc),
+    notes: ov.notes || "",
+  };
   renderRecipeEditor();
 }
 

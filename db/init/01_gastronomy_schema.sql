@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS culinary.recipes (
     chef_notes      text NOT NULL DEFAULT '',
     cover_photo_url text NOT NULL DEFAULT '',
     gallery         jsonb NOT NULL DEFAULT '[]'::jsonb,
+    allergen_overrides jsonb NOT NULL DEFAULT '{}'::jsonb,
     search_tsv      tsvector GENERATED ALWAYS AS (
         to_tsvector(
             'spanish',

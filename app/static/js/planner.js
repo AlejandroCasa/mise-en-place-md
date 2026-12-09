@@ -2,9 +2,19 @@
 // Mise en Place MD — Multi-Course Service Planner, Cellar Reverse & Quick Capture
 // ============================================================================
 
+import { aggregateMenuAllergens, renderAllergenBadgesHtml } from "./allergens.js";
 import * as api from "./api.js";
 import { ICONS, WINE_TYPE_ES } from "./constants.js";
 import { renderPrintableMenuCardHtml } from "./print-sheet.js";
+import {
+  formatShoppingListMarkdown,
+  formatShoppingListWhatsApp,
+  groupShoppingListByAisle,
+  loadPantryCheckedSet,
+  makeShoppingItemKey,
+  savePantryCheckedSet,
+  togglePantryCheckedKey,
+} from "./shopping.js";
 import { escapeHtml, formatDuration, formatNumber, state } from "./state.js";
 
 // ----------------------------------------------------------------------------
@@ -155,6 +165,7 @@ export function renderCellarModal() {
 export function openMenuPlannerModal() {
   const modal = document.getElementById("menu-planner-modal");
   if (!modal) return;
+  state.pantryCheckedKeys = loadPantryCheckedSet();
   if (state.menuPlanCourses.length === 0) {
     const mainRecipes = state.allRecipes.filter((r) => !r.is_subrecipe);
     const seedList = (mainRecipes.length >= 2 ? mainRecipes : state.allRecipes).slice(0, 2);
@@ -215,15 +226,35 @@ export async function runMenuPlan() {
   }
 }
 
-export async function copyMenuShoppingList() {
+export function toggleShoppingPantryItem(itemKey) {
+  if (!itemKey) return;
+  state.pantryCheckedKeys = togglePantryCheckedKey(state.pantryCheckedKeys, itemKey);
+  renderMenuPlannerModal();
+}
+
+export function clearShoppingPantryItems() {
+  state.pantryCheckedKeys = new Set();
+  savePantryCheckedSet(state.pantryCheckedKeys);
+  renderMenuPlannerModal();
+}
+
+export async function copyMenuShoppingList(mode = "markdown") {
   const plan = state.menuPlanResult;
   if (!plan || !plan.shopping_list) return;
-  const lines = plan.shopping_list.map(
-    (item) =>
-      `- ${item.total_amount !== null ? formatNumber(item.total_amount) : ""} ${item.unit} ${item.name}`.trim()
-  );
-  await navigator.clipboard.writeText(lines.join("\n"));
-  const btn = document.getElementById("btn-copy-shopping-list");
+  const checked = state.pantryCheckedKeys || loadPantryCheckedSet();
+  const text =
+    mode === "whatsapp"
+      ? formatShoppingListWhatsApp(plan.shopping_list, checked, {
+          serviceTime: plan.service_time,
+          guestCount: plan.guest_count,
+        })
+      : formatShoppingListMarkdown(plan.shopping_list, checked, {
+          serviceTime: plan.service_time,
+          guestCount: plan.guest_count,
+        });
+  await navigator.clipboard.writeText(text);
+  const btnId = mode === "whatsapp" ? "btn-copy-shopping-wa" : "btn-copy-shopping-list";
+  const btn = document.getElementById(btnId);
   if (btn) {
     const prev = btn.textContent;
     btn.textContent = "Copiada";
@@ -350,21 +381,67 @@ function renderMenuPlanResult(plan) {
   `
       : "";
 
-  const shoppingHtml = (plan.shopping_list || [])
-    .map(
-      (item) => `
-      <li class="ingredient-row">
-        <div class="ingredient-left">
-          <div>
-            <span class="ingredient-name">${escapeHtml(item.name)}</span>
-            <div class="ingredient-note">${escapeHtml((item.sources || []).join(" · "))}</div>
+  const checkedSet = state.pantryCheckedKeys || new Set();
+  const aisleGroups = groupShoppingListByAisle(plan.shopping_list || []);
+  const checkedCount = (plan.shopping_list || []).filter((item) =>
+    checkedSet.has(makeShoppingItemKey(item))
+  ).length;
+
+  const menuAllergens =
+    Array.isArray(plan.allergens) && plan.allergens.length > 0
+      ? plan.allergens
+      : aggregateMenuAllergens(plan.courses || [], state.allRecipes);
+
+  const allergensBannerHtml = `
+    <div class="menu-allergen-banner" aria-label="Alérgenos del menú completo">
+      <div class="menu-allergen-head">
+        <span class="allergen-kicker">Alérgenos EU-14 del Menú (incluye sub-recetas DAG)</span>
+        <div class="menu-allergen-pills">${renderAllergenBadgesHtml(menuAllergens, { showEmpty: true })}</div>
+      </div>
+      <div class="menu-course-allergens-list">
+        ${(plan.courses || [])
+          .map(
+            (c) => `
+          <div class="menu-course-allergen-row">
+            <span class="font-mono" style="font-size:11px;color:var(--ink-secondary);">P${c.course_number}. ${escapeHtml(c.recipe_title)}</span>
+            <div style="display:flex;gap:4px;flex-wrap:wrap;">${renderAllergenBadgesHtml(c.allergens || [], { compact: true, showEmpty: true })}</div>
           </div>
-        </div>
-        <div class="ingredient-qty">
-          <div>${item.total_amount !== null ? formatNumber(item.total_amount) : ""} ${escapeHtml(item.unit)}</div>
-          ${item.estimated_cost_eur !== null ? `<div class="ingredient-pct">${formatNumber(item.estimated_cost_eur)} €</div>` : ""}
-        </div>
-      </li>
+        `
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+
+  const shoppingHtml = aisleGroups
+    .map(
+      (group) => `
+      <div class="aisle-group">
+        <div class="aisle-heading">${escapeHtml(group.aisle)} (${group.items.length})</div>
+        <ul class="ingredient-list">
+          ${group.items
+            .map((item) => {
+              const key = makeShoppingItemKey(item);
+              const isCovered = checkedSet.has(key);
+              return `
+                <li data-action="toggle-pantry-item" data-item-key="${escapeHtml(key)}" class="ingredient-row ${isCovered ? "is-checked" : ""}">
+                  <div class="ingredient-left">
+                    <input type="checkbox" ${isCovered ? "checked" : ""} tabindex="-1" aria-hidden="true" />
+                    <div>
+                      <span class="ingredient-name">${escapeHtml(item.name)}</span>
+                      <div class="ingredient-note">${escapeHtml((item.sources || []).join(" · "))}</div>
+                    </div>
+                  </div>
+                  <div class="ingredient-qty">
+                    <div>${item.total_amount !== null ? formatNumber(item.total_amount) : ""} ${escapeHtml(item.unit)}</div>
+                    ${item.estimated_cost_eur !== null ? `<div class="ingredient-pct">${formatNumber(item.estimated_cost_eur)} €</div>` : ""}
+                  </div>
+                </li>
+              `;
+            })
+            .join("")}
+        </ul>
+      </div>
     `
     )
     .join("");
@@ -388,6 +465,7 @@ function renderMenuPlanResult(plan) {
 
   return `
     ${economicsHtml}
+    ${allergensBannerHtml}
     <div style="display:flex;justify-content:flex-end;" class="no-print">
       <button type="button" data-action="print-menu-card" class="btn btn-secondary btn-sm" title="Imprimir Tarjeta de Servicio Mise en Place A4">
         ${ICONS.print} <span>Imprimir Tarjeta Mise en Place (A4)</span>
@@ -395,11 +473,15 @@ function renderMenuPlanResult(plan) {
     </div>
     <div class="planner-result-grid">
       <div>
-        <div class="section-heading-row" style="margin-bottom:10px;">
-          <h3 class="section-heading">Lista de Compra Agregada (${plan.shopping_list.length})</h3>
-          <button id="btn-copy-shopping-list" type="button" data-action="copy-shopping-list" class="btn btn-secondary btn-sm">Copiar</button>
+        <div class="section-heading-row" style="margin-bottom:10px;flex-wrap:wrap;gap:8px;">
+          <h3 class="section-heading">Compra por Pasillos (${plan.shopping_list.length})</h3>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${checkedCount > 0 ? `<button type="button" data-action="clear-pantry-checked" class="btn btn-ghost btn-sm" title="Desmarcar despensa">Despensa (${checkedCount})</button>` : ""}
+            <button id="btn-copy-shopping-list" type="button" data-action="copy-shopping-markdown" class="btn btn-secondary btn-sm">Markdown</button>
+            <button id="btn-copy-shopping-wa" type="button" data-action="copy-shopping-whatsapp" class="btn btn-accent btn-sm">WhatsApp</button>
+          </div>
         </div>
-        <ul class="ingredient-list">${shoppingHtml}</ul>
+        <div class="aisle-list-wrap">${shoppingHtml}</div>
       </div>
       <div>
         <div class="section-heading-row" style="margin-bottom:10px;">

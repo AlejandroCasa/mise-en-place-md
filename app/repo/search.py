@@ -265,6 +265,7 @@ def query_recipes_postgres(
     sort_by: str,
     limit: int,
     offset: int,
+    apply_pagination: bool = True,
 ) -> list[Recipe]:
     """Execute PostgreSQL FTS + GIN array filtering and sorting."""
     if tag_clean:
@@ -276,7 +277,9 @@ def query_recipes_postgres(
     if q_clean:
         stmt, rank_expr = _apply_postgres_fts_clause(stmt, q_clean)
 
-    stmt = stmt.order_by(*postgres_order_by(sort_by, rank_expr)).offset(offset).limit(limit)
+    stmt = stmt.order_by(*postgres_order_by(sort_by, rank_expr))
+    if apply_pagination:
+        stmt = stmt.offset(offset).limit(limit)
     return [record_to_recipe(row) for row in session.scalars(stmt).all()]
 
 
@@ -314,6 +317,7 @@ def query_recipes_sqlite(
     sort_by: str,
     limit: int,
     offset: int,
+    apply_pagination: bool = True,
 ) -> list[Recipe]:
     """Execute SQLite in-memory fallback filtering, scoring, and sorting."""
     scored: list[tuple[RecipeRecord, float]] = []
@@ -325,4 +329,5 @@ def query_recipes_sqlite(
             scored.append((row, score))
 
     ordered_rows = sort_sqlite_rows(scored, sort_by)
-    return [record_to_recipe(row) for row in ordered_rows[offset : offset + limit]]
+    sliced = ordered_rows[offset : offset + limit] if apply_pagination else ordered_rows
+    return [record_to_recipe(row) for row in sliced]

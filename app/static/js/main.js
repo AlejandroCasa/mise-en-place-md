@@ -333,7 +333,29 @@ async function handleClickAction(el) {
       await planner.runMenuPlan();
       break;
     case "copy-shopping-list":
-      await planner.copyMenuShoppingList();
+    case "copy-shopping-markdown":
+      await planner.copyMenuShoppingList("markdown");
+      break;
+    case "copy-shopping-whatsapp":
+      await planner.copyMenuShoppingList("whatsapp");
+      break;
+    case "toggle-pantry-item":
+      planner.toggleShoppingPantryItem(el.dataset.itemKey || "");
+      break;
+    case "clear-pantry-checked":
+      planner.clearShoppingPantryItems();
+      break;
+    case "open-bundle-modal":
+      await modals.openBundleModal();
+      break;
+    case "close-bundle-modal":
+      modals.closeBundleModal();
+      break;
+    case "download-bundle-zip":
+      await modals.downloadBundleZip();
+      break;
+    case "sync-pairing-links":
+      await modals.handleSyncPairingLinks();
       break;
     case "print-menu-card":
       planner.printMenuServiceCard();
@@ -420,6 +442,12 @@ async function handleClickAction(el) {
       break;
     case "editor-add-custom-technique":
       editor.editorAddCustomTechnique();
+      break;
+    case "editor-set-allergen":
+      editor.editorSetAllergenOverride(
+        el.dataset.allergenCode || "",
+        el.dataset.allergenMode || "auto"
+      );
       break;
     case "improve-text-ai":
       await editor.improveEditorFieldWithAI(el.dataset.aiField || "subtitle", el);
@@ -574,6 +602,9 @@ async function handleChangeAction(el) {
     case "upload-quick-it-photo":
       await uploadQuickIterationPhoto(el);
       break;
+    case "import-bundle-zip":
+      await modals.handleBundleZipImport(el, () => loadInitialData());
+      break;
     case "menu-course-recipe":
       planner.updateMenuCourseField(
         parseInt(el.dataset.index || "-1", 10),
@@ -613,6 +644,7 @@ function setupEventDelegation() {
       if (modalId === "cellar-modal") planner.closeCellarModal();
       if (modalId === "menu-planner-modal") planner.closeMenuPlannerModal();
       if (modalId === "quick-capture-modal") planner.closeQuickCaptureModal();
+      if (modalId === "bundle-modal") modals.closeBundleModal();
       return;
     }
 
@@ -678,6 +710,7 @@ function setupKeyboardShortcuts() {
       planner.closeCellarModal();
       planner.closeMenuPlannerModal();
       planner.closeQuickCaptureModal();
+      modals.closeBundleModal();
       return;
     }
 

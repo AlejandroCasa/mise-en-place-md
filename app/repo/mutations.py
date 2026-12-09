@@ -22,6 +22,7 @@ from app.db_models import (
 from app.models import Ingredient, Recipe, RecipeStep, RecipeUtensil, UtensilCatalogItem
 from app.repo.dag import resolve_subrecipe_links, validate_subrecipe_dag
 from app.repo.mappers import to_decimal
+from app.repo.pairing import CURATED_DISH_RECIPE_BINDINGS
 from app.storage import list_recipes as list_markdown_recipes
 from app.storage import load_utensils as load_yaml_utensils
 from app.storage import slugify
@@ -82,6 +83,7 @@ def _assign_recipe_scalars(record: RecipeRecord, target_slug: str, recipe: Recip
     record.chef_notes = recipe.chef_notes
     record.cover_photo_url = recipe.cover_photo
     record.gallery = [ph.model_dump() for ph in recipe.gallery]
+    record.allergen_overrides = recipe.allergen_overrides.model_dump()
 
 
 def _replace_recipe_ingredients(record: RecipeRecord, ingredients: list[Ingredient]) -> None:
@@ -257,37 +259,73 @@ def _load_existing_dish_links(session: Session) -> tuple[set[int], set[tuple[int
     return primary_dish_ids, existing_pairs
 
 
+def _add_curated_link_if_eligible(
+    session: Session,
+    *,
+    dish_id: int,
+    recipe_id: int,
+    is_primary: bool,
+    confidence: Decimal,
+    primary_dish_ids: set[int],
+    existing_pairs: set[tuple[int, int]],
+) -> int:
+    """Insert a curated dish_recipe_links row if pair and primary uniqueness allow."""
+    if (dish_id, recipe_id) in existing_pairs:
+        return 0
+    if is_primary and dish_id in primary_dish_ids:
+        return 0
+    session.add(
+        DishRecipeLinkRecord(
+            dish_id=dish_id,
+            recipe_id=recipe_id,
+            is_primary=is_primary,
+            match_source="curated",
+            confidence=confidence,
+        )
+    )
+    existing_pairs.add((dish_id, recipe_id))
+    if is_primary:
+        primary_dish_ids.add(dish_id)
+    return 1
+
+
 def auto_link_matching_dishes_in_session(session: Session) -> int:
-    """Create primary curated dish-recipe links when dish.slug == recipe.slug."""
-    dishes = list(session.scalars(select(DishRecord)).all())
-    if not dishes:
+    """Create curated dish-recipe links for exact slug matches and explicit cross-slug aliases."""
+    dishes_by_slug = {dish.slug: dish.id for dish in session.scalars(select(DishRecord)).all()}
+    if not dishes_by_slug:
         return 0
 
     recipes_by_slug = {
-        slug: recipe_id
+        slug: int(recipe_id)
         for recipe_id, slug in session.execute(select(RecipeRecord.id, RecipeRecord.slug)).all()
     }
     primary_dish_ids, existing_pairs = _load_existing_dish_links(session)
-
     created = 0
-    for dish in dishes:
-        recipe_id = recipes_by_slug.get(dish.slug)
-        if (
-            recipe_id is None
-            or dish.id in primary_dish_ids
-            or (dish.id, recipe_id) in existing_pairs
-        ):
-            continue
-        session.add(
-            DishRecipeLinkRecord(
-                dish_id=dish.id,
+
+    for dish_slug, dish_id in dishes_by_slug.items():
+        recipe_id = recipes_by_slug.get(dish_slug)
+        if recipe_id is not None:
+            created += _add_curated_link_if_eligible(
+                session,
+                dish_id=dish_id,
                 recipe_id=recipe_id,
                 is_primary=True,
-                match_source="curated",
                 confidence=Decimal("1.000"),
+                primary_dish_ids=primary_dish_ids,
+                existing_pairs=existing_pairs,
             )
-        )
-        primary_dish_ids.add(dish.id)
-        existing_pairs.add((dish.id, recipe_id))
-        created += 1
+
+    for dish_slug, recipe_slug, is_primary, conf_str in CURATED_DISH_RECIPE_BINDINGS:
+        bind_dish_id = dishes_by_slug.get(dish_slug)
+        bind_recipe_id = recipes_by_slug.get(recipe_slug)
+        if bind_dish_id is not None and bind_recipe_id is not None:
+            created += _add_curated_link_if_eligible(
+                session,
+                dish_id=bind_dish_id,
+                recipe_id=bind_recipe_id,
+                is_primary=is_primary,
+                confidence=Decimal(conf_str),
+                primary_dish_ids=primary_dish_ids,
+                existing_pairs=existing_pairs,
+            )
     return created
