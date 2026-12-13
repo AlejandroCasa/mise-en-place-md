@@ -75,6 +75,11 @@ export async function fetchRecipeMarkdown(recipeId) {
   return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/markdown`);
 }
 
+export async function fetchRecipeJsonLd(recipeId, { download = true } = {}) {
+  const qs = download ? "?download=true" : "";
+  return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/jsonld${qs}`);
+}
+
 export async function saveRecipeMarkdown(recipeId, content) {
   return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/markdown`, {
     method: "PUT",

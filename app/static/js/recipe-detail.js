@@ -423,6 +423,9 @@ export function renderRecipeDetail(recipe) {
             <button type="button" data-action="open-markdown" data-recipe-id="${escapeHtml(recipe.id)}" class="btn btn-ghost btn-sm" title="Ver o editar fuente Markdown + YAML">
               ${ICONS.code} <span>Markdown</span>
             </button>
+            <button type="button" data-action="export-jsonld" data-recipe-id="${escapeHtml(recipe.id)}" class="btn btn-ghost btn-sm" title="Exportar ficha técnica estructurada Schema.org JSON-LD">
+              ${ICONS.code} <span>JSON-LD</span>
+            </button>
             <button type="button" data-action="print-sheet" class="btn btn-ghost btn-sm" title="Imprimir ficha técnica A4">
               ${ICONS.print} <span>Imprimir A4</span>
             </button>

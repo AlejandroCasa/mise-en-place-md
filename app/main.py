@@ -32,6 +32,7 @@ from app.bundle import (
 from app.capture import parse_quick_capture_text
 from app.costing import build_recipe_cost_summary
 from app.database import SessionLocal, engine, settings
+from app.jsonld import render_recipe_jsonld
 from app.metrics import metrics_registry
 from app.models import (
     BundleImportResponse,
@@ -70,6 +71,7 @@ from app.upload_security import process_image_upload, read_bounded_upload
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 repository = RecipeRepository(session_factory=SessionLocal)
+ai_quota_tracker.bind_session_factory(lambda: SessionLocal())
 
 
 @asynccontextmanager
@@ -235,6 +237,36 @@ def api_get_recipe_markdown(recipe_id: str) -> str:
     if recipe is None:
         raise HTTPException(status_code=404, detail="Receta no encontrada")
     return render_recipe_markdown(recipe)
+
+
+@app.get(
+    "/api/recipes/{recipe_id}/jsonld",
+    responses={
+        200: {
+            "description": "Schema.org Recipe JSON-LD export",
+            "content": {"application/ld+json": {"schema": {"type": "object"}}},
+        },
+        404: {"description": "Receta no encontrada"},
+    },
+)
+def api_get_recipe_jsonld(
+    recipe_id: str,
+    download: bool = Query(default=False, description="Force attachment download as .jsonld"),
+) -> Response:
+    """Export a persisted recipe deterministically as Schema.org Recipe JSON-LD."""
+    recipe = repository.get_recipe(recipe_id)
+    if recipe is None:
+        raise HTTPException(status_code=404, detail="Receta no encontrada")
+    payload = render_recipe_jsonld(recipe)
+    headers: dict[str, str] = {}
+    if download:
+        safe_stem, _ = safe_media_filename(f"{recipe.id or recipe_id}.jsonld")
+        headers["Content-Disposition"] = f'attachment; filename="{safe_stem}.jsonld"'
+    return Response(
+        content=payload,
+        media_type="application/ld+json; charset=utf-8",
+        headers=headers,
+    )
 
 
 @app.put("/api/recipes/{recipe_id}/markdown", response_model=Recipe)

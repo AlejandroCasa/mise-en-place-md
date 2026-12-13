@@ -101,6 +101,20 @@ export function downloadRawMarkdown() {
   a.click();
 }
 
+export async function downloadRecipeJsonLd(recipeId) {
+  if (!recipeId) return;
+  const res = await api.fetchRecipeJsonLd(recipeId, { download: true });
+  if (!res.ok) return;
+  const payload = await res.text();
+  const blob = new Blob([payload], { type: "application/ld+json;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${recipeId}.jsonld`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export async function copyRawMarkdown() {
   const content = document.getElementById("raw-markdown-textarea").value;
   await navigator.clipboard.writeText(content);

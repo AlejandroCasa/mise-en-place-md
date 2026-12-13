@@ -20,10 +20,11 @@ def test_alembic_linear_revision_chain_and_full_roundtrip(tmp_path: Path) -> Non
     script_dir = ScriptDirectory.from_config(cfg)
     heads = script_dir.get_heads()
     assert len(heads) == 1
-    assert heads[0] == "0004_recipe_allergen_overrides"
+    assert heads[0] == "0005_ai_daily_quota"
 
     revisions = [rev.revision for rev in script_dir.walk_revisions()]
     assert revisions == [
+        "0005_ai_daily_quota",
         "0004_recipe_allergen_overrides",
         "0003_recipe_tested",
         "0002_ingredient_unit_cost",
@@ -34,15 +35,20 @@ def test_alembic_linear_revision_chain_and_full_roundtrip(tmp_path: Path) -> Non
     db_url = f"sqlite:///{db_file}"
     cfg.set_main_option("sqlalchemy.url", db_url)
 
-    # 1. Upgrade to head (0004)
+    # 1. Upgrade to head (0005)
     command.upgrade(cfg, "head")
     eng = create_engine(db_url)
     insp = inspect(eng)
+    assert "ai_daily_quota" in set(insp.get_table_names())
     assert "allergen_overrides" in {c["name"] for c in insp.get_columns("recipes")}
     assert "tested" in {c["name"] for c in insp.get_columns("recipes")}
     assert "unit_cost_eur" in {c["name"] for c in insp.get_columns("recipe_ingredients")}
 
-    # 2. Stepwise downgrade 0004 -> 0003 -> 0002 -> 0001 -> base
+    # 2. Stepwise downgrade 0005 -> 0004 -> 0003 -> 0002 -> 0001 -> base
+    command.downgrade(cfg, "0004_recipe_allergen_overrides")
+    assert "ai_daily_quota" not in set(inspect(eng).get_table_names())
+    assert "allergen_overrides" in {c["name"] for c in inspect(eng).get_columns("recipes")}
+
     command.downgrade(cfg, "0003_recipe_tested")
     assert "allergen_overrides" not in {c["name"] for c in inspect(eng).get_columns("recipes")}
     assert "tested" in {c["name"] for c in inspect(eng).get_columns("recipes")}
@@ -58,9 +64,11 @@ def test_alembic_linear_revision_chain_and_full_roundtrip(tmp_path: Path) -> Non
 
     command.downgrade(cfg, "base")
     assert "recipes" not in set(inspect(eng).get_table_names())
+    assert "ai_daily_quota" not in set(inspect(eng).get_table_names())
 
     # 3. Re-upgrade from empty DB back to head
     command.upgrade(cfg, "head")
+    assert "ai_daily_quota" in set(inspect(eng).get_table_names())
     assert "allergen_overrides" in {c["name"] for c in inspect(eng).get_columns("recipes")}
     assert "tested" in {c["name"] for c in inspect(eng).get_columns("recipes")}
     assert "unit_cost_eur" in {c["name"] for c in inspect(eng).get_columns("recipe_ingredients")}

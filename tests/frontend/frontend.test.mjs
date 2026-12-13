@@ -225,7 +225,7 @@ test("kitchen step ingredient matcher, food costing, and pantry term extractor w
   assert.equal(terms.includes("huesos"), false);
 });
 
-test("split ES modules export expected domain functions and styles include A4 print media rules", () => {
+test("split ES modules export expected domain functions and styles include A4 print media rules", async () => {
   const expectedModules = [
     "allergens.js",
     "shopping.js",
@@ -258,6 +258,13 @@ test("split ES modules export expected domain functions and styles include A4 pr
   ]) {
     assert.equal(typeof viewsBarrel[fnName], "function", `Missing barrel export ${fnName}`);
   }
+
+  const apiMod = await import("../../app/static/js/api.js");
+  const modalsMod = await import("../../app/static/js/modals.js");
+  assert.equal(typeof apiMod.fetchRecipeJsonLd, "function");
+  assert.equal(typeof modalsMod.downloadRecipeJsonLd, "function");
+  const detailSrc = fs.readFileSync(path.join(STATIC_DIR, "js", "recipe-detail.js"), "utf8");
+  assert.ok(detailSrc.includes('data-action="export-jsonld"'));
 
   const css = fs.readFileSync(path.join(STATIC_DIR, "styles.css"), "utf8");
   assert.match(css, /@media\s+print/);

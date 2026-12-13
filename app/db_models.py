@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -10,6 +10,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     FetchedValue,
     ForeignKey,
@@ -334,3 +335,16 @@ class TagWineAffinityRecord(Base):
     keyword: Mapped[str] = mapped_column(Text, nullable=False)
     wine_type: Mapped[str] = mapped_column(Text, nullable=False)
     weight: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("1.00"), nullable=False)
+
+
+class AIDailyQuotaRecord(Base):
+    """Persistent UTC daily counter enforcing FinOps MISE_AI_DAILY_LIMIT across workers."""
+
+    __tablename__ = "ai_daily_quota"
+    __table_args__ = {"schema": "culinary"}
+
+    usage_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    request_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )

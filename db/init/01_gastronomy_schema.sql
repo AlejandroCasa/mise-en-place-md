@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS culinary.recipe_utensils (
     PRIMARY KEY (recipe_id, utensil_id)
 );
 
+CREATE TABLE IF NOT EXISTS culinary.ai_daily_quota (
+    usage_date    date PRIMARY KEY,
+    request_count integer NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
 -- =============================================================================
 -- 2. ENOLOGY SCHEMA (Owned by Vinum Pulse)
 -- =============================================================================

@@ -77,7 +77,7 @@ def _clean_opt(value: str | None) -> str | None:
 
 
 def _ensure_schema_columns(db_engine: Engine) -> None:
-    """Apply idempotent column additions when upgrading pre-0004 databases."""
+    """Apply idempotent schema updates when upgrading pre-0005 databases."""
     insp = inspect(db_engine)
     if db_engine.dialect.name == "postgresql":
         if insp.has_table("recipes", schema="culinary"):
@@ -86,6 +86,14 @@ def _ensure_schema_columns(db_engine: Engine) -> None:
                     text(
                         "ALTER TABLE culinary.recipes "
                         "ADD COLUMN IF NOT EXISTS allergen_overrides jsonb NOT NULL DEFAULT '{}'::jsonb"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE TABLE IF NOT EXISTS culinary.ai_daily_quota ("
+                        "usage_date date PRIMARY KEY, "
+                        "request_count integer NOT NULL DEFAULT 0 CHECK (request_count >= 0), "
+                        "updated_at timestamptz NOT NULL DEFAULT now())"
                     )
                 )
         return
@@ -100,6 +108,16 @@ def _ensure_schema_columns(db_engine: Engine) -> None:
                         "ADD COLUMN allergen_overrides JSON NOT NULL DEFAULT '{}'"
                     )
                 )
+    if not insp.has_table("ai_daily_quota"):
+        with db_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS ai_daily_quota ("
+                    "usage_date DATE PRIMARY KEY, "
+                    "request_count INTEGER NOT NULL DEFAULT 0, "
+                    "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+                )
+            )
 
 
 class RecipeRepository:

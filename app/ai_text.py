@@ -9,10 +9,17 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import httpx
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.db_models import AIDailyQuotaRecord
 
 ImproveField = Literal["subtitle", "plating_notes", "chef_notes"]
 
@@ -33,14 +40,62 @@ class AIQuotaExceededError(RuntimeError):
     """Raised when the configured MISE_AI_DAILY_LIMIT FinOps daily cap is exhausted."""
 
 
-class DailyAIQuotaTracker:
-    """Thread-safe UTC daily call counter enforcing FinOps MISE_AI_DAILY_LIMIT."""
+def _ensure_sqlite_quota_table(session: Session) -> None:
+    """Create ai_daily_quota lazily on SQLite engines when called outside lifespan init."""
+    bind = session.get_bind()
+    if bind.dialect.name == "sqlite":
+        table: Any = AIDailyQuotaRecord.__table__
+        table.create(bind=bind, checkfirst=True)
 
-    def __init__(self, date_provider: Callable[[], date] | None = None) -> None:
+
+def _read_db_quota_count(session: Session, usage_date: date) -> int:
+    """Read persisted UTC daily request count from culinary.ai_daily_quota."""
+    count = session.scalar(
+        select(AIDailyQuotaRecord.request_count).where(AIDailyQuotaRecord.usage_date == usage_date)
+    )
+    return int(count) if count is not None else 0
+
+
+def _execute_atomic_quota_upsert(session: Session, usage_date: date, cap: int) -> int | None:
+    """Atomically insert or increment today's quota row while request_count < cap."""
+    dialect = session.get_bind().dialect.name
+    now_ts = datetime.now(UTC)
+    insert_fn: Any = pg_insert if dialect == "postgresql" else sqlite_insert
+    stmt = (
+        insert_fn(AIDailyQuotaRecord)
+        .values(usage_date=usage_date, request_count=1, updated_at=now_ts)
+        .on_conflict_do_update(
+            index_elements=[AIDailyQuotaRecord.usage_date],
+            set_={
+                "request_count": AIDailyQuotaRecord.request_count + 1,
+                "updated_at": now_ts,
+            },
+            where=AIDailyQuotaRecord.request_count < cap,
+        )
+        .returning(AIDailyQuotaRecord.request_count)
+    )
+    updated: Any = session.execute(stmt).scalar_one_or_none()
+    return int(updated) if updated is not None else None
+
+
+class DailyAIQuotaTracker:
+    """UTC daily call counter enforcing FinOps MISE_AI_DAILY_LIMIT (DB-backed when bound)."""
+
+    def __init__(
+        self,
+        date_provider: Callable[[], date] | None = None,
+        session_factory: Callable[[], Session] | None = None,
+    ) -> None:
         self._date_provider = date_provider or (lambda: datetime.now(UTC).date())
+        self._session_factory = session_factory
         self._lock = threading.Lock()
         self._day: date = self._date_provider()
         self._used: int = 0
+
+    def bind_session_factory(self, session_factory: Callable[[], Session] | None) -> None:
+        """Bind or clear a SQLAlchemy session factory for durable multi-worker quota storage."""
+        with self._lock:
+            self._session_factory = session_factory
 
     def _roll_day_locked(self) -> None:
         today = self._date_provider()
@@ -49,21 +104,62 @@ class DailyAIQuotaTracker:
             self._used = 0
 
     def reset(self) -> None:
-        """Clear accumulated daily usage (for test isolation)."""
+        """Clear accumulated daily usage in memory and bound DB storage (for test isolation)."""
         with self._lock:
             self._day = self._date_provider()
             self._used = 0
+            factory = self._session_factory
+            if factory is None:
+                return
+            try:
+                with factory() as session:
+                    session.execute(delete(AIDailyQuotaRecord))
+                    session.commit()
+            except SQLAlchemyError:
+                return
 
     def snapshot(self) -> int:
         """Return count of AI requests consumed in the active UTC day."""
         with self._lock:
-            self._roll_day_locked()
-            return self._used
+            factory = self._session_factory
+            if factory is None:
+                self._roll_day_locked()
+                return self._used
+            today = self._date_provider()
+            try:
+                with factory() as session:
+                    return _read_db_quota_count(session, today)
+            except SQLAlchemyError:
+                return 0
+
+    def _consume_db_locked(self, factory: Callable[[], Session], cap: int) -> int:
+        """Reserve one slot atomically inside the database."""
+        today = self._date_provider()
+        with factory() as session:
+            _ensure_sqlite_quota_table(session)
+            if cap <= 0:
+                used = _read_db_quota_count(session, today)
+                raise AIQuotaExceededError(
+                    f"Cuota diaria de IA FinOps alcanzada ({used}/{cap} peticiones hoy UTC). "
+                    "Ajusta MISE_AI_DAILY_LIMIT si necesitas ampliar el límite."
+                )
+            new_count = _execute_atomic_quota_upsert(session, today, cap)
+            if new_count is None:
+                session.rollback()
+                used = _read_db_quota_count(session, today)
+                raise AIQuotaExceededError(
+                    f"Cuota diaria de IA FinOps alcanzada ({used}/{cap} peticiones hoy UTC). "
+                    "Ajusta MISE_AI_DAILY_LIMIT si necesitas ampliar el límite."
+                )
+            session.commit()
+            return new_count
 
     def consume(self, daily_limit: int) -> int:
         """Atomically reserve one daily slot or raise AIQuotaExceededError."""
         cap = max(0, int(daily_limit))
         with self._lock:
+            if self._session_factory is not None:
+                return self._consume_db_locked(self._session_factory, cap)
             self._roll_day_locked()
             if self._used >= cap:
                 raise AIQuotaExceededError(

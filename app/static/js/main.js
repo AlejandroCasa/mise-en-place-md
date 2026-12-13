@@ -478,6 +478,9 @@ async function handleClickAction(el) {
     case "open-markdown":
       await modals.openMarkdownModal(el.dataset.recipeId || "");
       break;
+    case "export-jsonld":
+      await modals.downloadRecipeJsonLd(el.dataset.recipeId || "");
+      break;
     case "close-markdown-modal":
       modals.closeMarkdownModal();
       break;

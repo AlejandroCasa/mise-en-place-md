@@ -6,7 +6,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from app.db_models import (
@@ -289,8 +289,17 @@ def _add_curated_link_if_eligible(
     return 1
 
 
+def _has_enology_dishes_table(session: Session) -> bool:
+    """Return True when Vinum Pulse's enology.dishes table exists in the active DB."""
+    conn = session.connection()
+    schema = "enology" if conn.dialect.name == "postgresql" else None
+    return bool(inspect(conn).has_table("dishes", schema=schema))
+
+
 def auto_link_matching_dishes_in_session(session: Session) -> int:
     """Create curated dish-recipe links for exact slug matches and explicit cross-slug aliases."""
+    if not _has_enology_dishes_table(session):
+        return 0
     dishes_by_slug = {dish.slug: dish.id for dish in session.scalars(select(DishRecord)).all()}
     if not dishes_by_slug:
         return 0
