@@ -1,4 +1,4 @@
-.PHONY: install dev dev-pg test check check-container docker
+.PHONY: install dev dev-pg test test-pg test-e2e check check-container docker
 
 install:
 	uv sync --frozen
@@ -14,6 +14,12 @@ dev-pg:
 test:
 	uv run pytest --cov-fail-under=90
 	node --test tests/frontend/frontend.test.mjs
+
+test-pg:
+	uv run python -m scripts.run_pg_tests
+
+test-e2e:
+	MISE_REQUIRE_E2E=1 uv run pytest tests/test_playwright_e2e.py --no-cov
 
 check:
 	test ! -f /mnt/c/Users/acasa/.gemini/config/skills/quality-gate-and-commit/scripts/verify_repo_standard.py || python3 /mnt/c/Users/acasa/.gemini/config/skills/quality-gate-and-commit/scripts/verify_repo_standard.py .

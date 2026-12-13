@@ -78,6 +78,71 @@ jobs:
       - name: Run frontend unit and security tests
         run: node --test tests/frontend/frontend.test.mjs
 
+  postgres-integration:
+    name: Live PostgreSQL 16 Integration (Alembic 0001..0005, Spanish FTS & Pairing FK)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: mise_test_pg16
+          POSTGRES_USER: gastronomy
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gastronomy -d mise_test_pg16"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync frozen dependencies
+        run: uv sync --frozen
+
+      - name: Run PostgreSQL 16 integration smoke suite
+        env:
+          MISE_TEST_PG_DSN: postgresql+psycopg://gastronomy@127.0.0.1:5432/mise_test_pg16
+        run: make test-pg
+
+  playwright-e2e:
+    name: Headless Chromium Playwright E2E (Print A4, Allergens & Pantry Reload)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4.2.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Sync frozen dependencies
+        run: uv sync --frozen
+
+      - name: Install Playwright Chromium browser and OS dependencies
+        run: uv run playwright install --with-deps chromium
+
+      - name: Run headless Playwright E2E test suite
+        run: make test-e2e
+
   security-secrets:
     name: Secrets Hygiene (Gitleaks)
     runs-on: ubuntu-latest

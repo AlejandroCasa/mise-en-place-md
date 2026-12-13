@@ -34,6 +34,7 @@ dev = [
     "commitizen>=4.20.1",
     "hypothesis>=6.170.34",
     "schemathesis>=4.35.2",
+    "playwright>=1.66.0",
 ]
 
 [tool.hatch.build.targets.wheel]
