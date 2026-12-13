@@ -2,7 +2,18 @@
 
 This file tracks prioritized engineering improvements, technical debt, and completed milestones for **Mise en Place MD (`mise-en-place-md`)**.
 
-## 🎯 Prioritized Backlog (Sprint `2026-W50` — Reactivated · Hardening `L2`, Modularity & Kitchen Workflow)
+## 🎯 Completed Sprint (`2026-W51` P0 — PG16 Smoke, Playwright E2E, Schema.org JSON-LD & DB AI Quota)
+
+- [x] **[db/postgres16-alembic-and-pairing-smoke]** Live PostgreSQL 16 integration smoke suite (`tests/test_postgres16_integration.py`, `scripts/run_pg_tests.py`, `make test-pg`, CI `postgres-integration`): verifies full Alembic chain `0001..0005` (`upgrade head -> downgrade base -> upgrade head`, both clean and alongside `db/init/01_gastronomy_schema.sql`), Spanish `tsvector` GIN full-text search (`websearch_to_tsquery('spanish', ...)` + `ts_rank`), real cross-schema `pairing.dish_recipe_links` FK/partial-unique/cascade behavior with `enology`, and standalone `save_recipe` resilience when `enology.dishes` is absent (`app/repo/mutations.py`) — `feat/w51-p0-sprint`, `e97bcb3`, `332dc10`, `2026-12-13`, [[ADR-0055-mise-en-place-w51-p0-pg16-e2e-jsonld-and-db-quota]] (Impact: High | Effort: M)
+- [x] **[ui/playwright-print-allergens-and-shopping-e2e]** Headless Chromium Playwright E2E suite (`tests/test_playwright_e2e.py`, `playwright` in `uv` dev group, `make test-e2e`, CI `playwright-e2e`): verifies A4 `@media print` kitchen sheet visibility with live `2x` scaling & exploded sub-recipes, EU-14 DAG allergen badges & `exclude_allergen` filtering, and aisle-grouped shopping list + `localStorage` pantry checkbox persistence across full page reload — `feat/w51-p0-sprint`, `e97bcb3`, `332dc10`, `2026-12-13`, [[ADR-0055-mise-en-place-w51-p0-pg16-e2e-jsonld-and-db-quota]] (Impact: High | Effort: M)
+- [x] **[feat/schema-org-recipe-export-and-db-quota]** Deterministic `schema.org/Recipe` JSON-LD exporter (`app/jsonld.py`, `GET /api/recipes/{id}/jsonld`, UI `JSON-LD` download button with XSS-safe serialization) and database-persisted multi-worker `MISE_AI_DAILY_LIMIT` enforcement via Alembic `0005_ai_daily_quota.py` (`culinary.ai_daily_quota`, atomic dialect-aware `ON CONFLICT ... WHERE request_count < cap RETURNING` on PostgreSQL 16 and SQLite WAL) — `feat/w51-p0-sprint`, `e97bcb3`, `2026-12-13`, [[ADR-0055-mise-en-place-w51-p0-pg16-e2e-jsonld-and-db-quota]] (Impact: High | Effort: M)
+
+### Next / Future Evolutions (`2026-W51` P1+)
+- [ ] **[perf/fts-benchmark-and-quota-ui]** Add latency benchmark smoke check for PostgreSQL 16 FTS queries and display remaining daily AI FinOps quota inside the recipe editor tooltip (Impact: Medium | Effort: S)
+
+---
+
+## ✅ Completed Sprint (`2026-W50` — Reactivated · Hardening `L2`, Modularity & Kitchen Workflow)
 
 ### Functional Features (3)
 - [x] **[feat/printable-kitchen-sheet-and-mise-cards]** Editorial A4 Printable Recipe Sheet & Multi-Course *Mise en Place* Service Card (`@media print`): Render clean printable recipe sheets preserving live scaling (servings / baker's %) and exploded sub-recipes, highlighting thermal CCPs, prep checklist, and reverse service timeline without UI chrome — `feat/w50-p0-sprint`, `8b511c6`, `2026-12-06`, [[ADR-0047-mise-en-place-w50-l2-hardening-wal-and-modular-ui]] (Impact: High | Effort: M)

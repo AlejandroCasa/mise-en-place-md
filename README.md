@@ -83,17 +83,19 @@ Governed at **Level `L2`** under the workspace `L0–L4` Quality & DevSecOps sta
 
 ```bash
 make test             # Backend pytest (>=90% coverage, 0 warnings) + Frontend node:test suite
+make test-pg          # Live PostgreSQL 16 integration smoke suite (Alembic 0001..0005, Spanish FTS, pairing FK)
+make test-e2e          # Headless Chromium Playwright E2E suite (A4 print, allergens filter, pantry reload)
 make check            # Full 1:1 L2 local/CI parity gate (standard, lockfile, ruff, mypy --strict, xenon, bandit, semgrep, pip-audit, gitleaks, zizmor, conftest, tests)
 make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH image scan
 ```
 
 ### Repository Layout
 ```text
-├── alembic/              # Incremental database schema migrations (0001..0004)
+├── alembic/              # Incremental database schema migrations (0001..0005)
 ├── app/
 │   ├── repo/             # Modular repository internals (mappers, search, dag, mutations, pairing)
 │   ├── static/           # Modular native ES6 frontend (js/*.js, index.html, styles.css + A4 print)
-│   ├── ai_text.py        # Hardened httpx Gemini client (anti-SSRF allowlist, 429/5xx retries, FinOps daily cap)
+│   ├── ai_text.py        # Hardened httpx Gemini client (anti-SSRF allowlist, 429/5xx retries, DB-backed FinOps cap)
 │   ├── allergens.py      # Deterministic EU-14 allergen inference across sub-recipe DAGs & chef substitutions
 │   ├── bundle.py         # Zip-slip / zip-bomb hardened portable .zip export & topological DAG import
 │   ├── capture.py        # Deterministic freeform quick-capture recipe parser
@@ -101,6 +103,7 @@ make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH i
 │   ├── costing.py        # Ingredient food costing & combined wine per-guest economics
 │   ├── database.py       # SQLAlchemy 2.0 multi-schema engine (SQLite WAL + FKs / PostgreSQL 16)
 │   ├── db_models.py      # ORM entities (culinary, enology, pairing)
+│   ├── jsonld.py         # Deterministic Schema.org Recipe JSON-LD exporter (XSS-escaped)
 │   ├── main.py           # FastAPI REST endpoints (/api/*, /metrics, /healthz) & lifespan bootstrap
 │   ├── metrics.py        # Deterministic Prometheus 0.0.4 metrics registry (bounded route cardinality)
 │   ├── models.py         # Strict Pydantic v2 domain contracts
@@ -115,7 +118,7 @@ make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH i
 │   └── upload_security.py# Magic-byte check, max payload guard, EXIF strip & WebP output
 ├── db/init/              # PostgreSQL 16 schema & GIN index initialization scripts
 ├── policy/               # OPA/Rego container hardening policies (docker.rego)
-├── scripts/              # Deterministic operational CLIs (backup_db.py for SQLite & PostgreSQL)
+├── scripts/              # Deterministic operational CLIs (backup_db.py, run_pg_tests.py)
 ├── tests/                # Backend pytest suite & native ES module tests (tests/frontend/)
 ├── Dockerfile            # Multi-stage non-root container image (UID >= 10001)
 ├── docker-compose.yml    # PostgreSQL 16 + Mise en Place MD local stack
