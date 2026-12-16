@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mise-en-place-md
+  labels:
+    app.kubernetes.io/name: mise-en-place-md
+    app.kubernetes.io/version: "1.0.0-rc1"
+    app.kubernetes.io/part-of: mise-en-place-md
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mise-en-place-md
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mise-en-place-md
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/metrics"
+        prometheus.io/port: "8000"
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mise-en-place-md
+          image: mise-en-place-md:1.0.0-rc1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: MISE_DATABASE_URL
+              value: "sqlite:////data/mise_en_place.db"
+            - name: MISE_VINUM_PULSE_BASE_URL
+              value: "http://vinum-pulse"
+            - name: MISE_AI_DAILY_LIMIT
+              value: "50"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+          volumeMounts:
+            - name: mise-data
+              mountPath: /data
+            - name: mise-media
+              mountPath: /app/data/media
+            - name: tmp-scratch
+              mountPath: /tmp
+      volumes:
+        - name: mise-data
+          emptyDir: {}
+        - name: mise-media
+          emptyDir: {}
+        - name: tmp-scratch
+          emptyDir:
+            sizeLimit: 64Mi

@@ -1,0 +1,46 @@
+{
+	admin off
+	auto_https disable_redirects
+}
+
+{$MISE_SITE_ADDRESS:http://mise.localhost} {
+	encode zstd gzip
+	reverse_proxy mise-en-place:8000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+{$VINUM_SITE_ADDRESS:http://vinum.localhost} {
+	encode zstd gzip
+	reverse_proxy vinum-pulse:8000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	handle /caddy-healthz {
+		respond "ok" 200
+	}
+
+	handle_path /mise/* {
+		reverse_proxy mise-en-place:8000 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle_path /vinum/* {
+		reverse_proxy vinum-pulse:8000 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	handle {
+		respond "Gastronomy Homelab Proxy: use mise.localhost (Mise en Place MD) or vinum.localhost (Vinum Pulse)" 200
+	}
+}

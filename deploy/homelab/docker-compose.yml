@@ -1,0 +1,132 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gastronomy-homelab-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gastronomy}
+      POSTGRES_USER: ${POSTGRES_USER:-gastronomy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/homelab/.env}
+    ports:
+      - "${POSTGRES_BIND_ADDR:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - gastronomy_homelab_pgdata:/var/lib/postgresql/data
+      - ../../db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gastronomy} -d ${POSTGRES_DB:-gastronomy}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - gastronomy_net
+
+  mise-en-place:
+    image: ${MISE_IMAGE:-mise-en-place-md:1.0.0-rc1}
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    container_name: gastronomy-homelab-mise
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${MISE_PORT:-8001}:8000"
+    environment:
+      MISE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-gastronomy}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/homelab/.env}@postgres:5432/${POSTGRES_DB:-gastronomy}
+      MISE_VINUM_PULSE_BASE_URL: ${MISE_VINUM_PULSE_BASE_URL:-http://127.0.0.1:8000}
+      MISE_CORS_ORIGINS: ${MISE_CORS_ORIGINS:-http://127.0.0.1:8000,http://127.0.0.1:8001,http://localhost:8000,http://localhost:8001,http://mise.localhost:8080,http://vinum.localhost:8080}
+      MISE_AI_API_KEY: ${MISE_AI_API_KEY:-}
+      MISE_AI_DAILY_LIMIT: ${MISE_AI_DAILY_LIMIT:-50}
+    volumes:
+      - gastronomy_homelab_mise_media:/app/data/media
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - gastronomy_net
+
+  vinum-pulse:
+    image: ${VINUM_IMAGE:-vinum-pulse:1.0.0-rc1}
+    build:
+      context: ${VINUM_BUILD_CONTEXT:-../../../vinum-pulse}
+      dockerfile: Dockerfile
+    container_name: gastronomy-homelab-vinum
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mise-en-place:
+        condition: service_healthy
+    ports:
+      - "${VINUM_PORT:-8000}:8000"
+    environment:
+      VINUM_DB_PATH: ${VINUM_DB_PATH:-/tmp/vinum_pulse.db}
+      VINUM_GASTRONOMY_PG_URL: postgresql+psycopg://${POSTGRES_USER:-gastronomy}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/homelab/.env}@postgres:5432/${POSTGRES_DB:-gastronomy}
+      VINUM_MISE_EN_PLACE_BASE_URL: ${VINUM_MISE_EN_PLACE_BASE_URL:-http://127.0.0.1:8001}
+      VINUM_RATE_LIMIT_ENABLED: ${VINUM_RATE_LIMIT_ENABLED:-true}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - gastronomy_net
+
+  caddy:
+    image: caddy:2.9-alpine
+    container_name: gastronomy-homelab-caddy
+    restart: unless-stopped
+    depends_on:
+      mise-en-place:
+        condition: service_healthy
+      vinum-pulse:
+        condition: service_healthy
+    ports:
+      - "${CADDY_HTTP_PORT:-8080}:80"
+      - "${CADDY_HTTPS_PORT:-8443}:443"
+    environment:
+      MISE_SITE_ADDRESS: ${MISE_SITE_ADDRESS:-http://mise.localhost}
+      VINUM_SITE_ADDRESS: ${VINUM_SITE_ADDRESS:-http://vinum.localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - gastronomy_homelab_caddy_data:/data
+      - gastronomy_homelab_caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/caddy-healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    networks:
+      - gastronomy_net
+
+networks:
+  gastronomy_net:
+    name: gastronomy_homelab_net
+    driver: bridge
+
+volumes:
+  gastronomy_homelab_pgdata:
+    name: gastronomy_homelab_pgdata
+  gastronomy_homelab_mise_media:
+    name: gastronomy_homelab_mise_media
+  gastronomy_homelab_caddy_data:
+    name: gastronomy_homelab_caddy_data
+  gastronomy_homelab_caddy_config:
+    name: gastronomy_homelab_caddy_config
