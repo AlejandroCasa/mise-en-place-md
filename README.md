@@ -56,6 +56,14 @@ cp .env.example .env
 make docker
 ```
 
+### Option D — Unified Gastronomy Homelab Stack (`PostgreSQL 16 + Mise en Place MD + Vinum Pulse + Caddy`)
+```bash
+cd deploy/homelab
+cp .env.example .env
+docker compose up --build -d
+```
+See [deploy/homelab/README.md](deploy/homelab/README.md) for reverse-proxy routing (`mise.localhost:8080` / `vinum.localhost:8080`) and automated custom-format PostgreSQL backups (`backup_pg.sh`).
+
 ## Configuration
 
 Configured via environment variables or `.env` (see `.env.example`):
@@ -117,9 +125,12 @@ make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH i
 │   ├── techniques.py     # Canonical culinary techniques catalog & normalizer
 │   └── upload_security.py# Magic-byte check, max payload guard, EXIF strip & WebP output
 ├── db/init/              # PostgreSQL 16 schema & GIN index initialization scripts
-├── policy/               # OPA/Rego container hardening policies (docker.rego)
+├── deploy/homelab/       # Unified Homelab Compose stack (PG16 + Mise + Vinum + Caddy + backup_pg.sh)
+├── k8s/                  # Hardened Kubernetes manifests (non-root UID 10001, read-only rootfs, NetworkPolicy)
+├── policy/               # OPA/Rego security policies (docker.rego, k8s.rego, k8s_test.rego)
 ├── scripts/              # Deterministic operational CLIs (backup_db.py, run_pg_tests.py)
 ├── tests/                # Backend pytest suite & native ES module tests (tests/frontend/)
+├── CHANGELOG.md          # Release history aligned to SemVer / PEP 440 (1.0.0-rc1 / 1.0.0rc1)
 ├── Dockerfile            # Multi-stage non-root container image (UID >= 10001)
 ├── docker-compose.yml    # PostgreSQL 16 + Mise en Place MD local stack
 └── Makefile              # Universal developer entrypoint (install, dev, test, check, docker)
