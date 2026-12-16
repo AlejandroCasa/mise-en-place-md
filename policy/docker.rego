@@ -25,6 +25,7 @@ has_user if {
 }
 
 deny contains msg if {
+	is_array(input)
 	not has_user
 	msg := "Dockerfile must specify a non-privileged USER instruction (UID >= 10001)"
 }
@@ -38,6 +39,7 @@ has_healthcheck if {
 }
 
 deny contains msg if {
+	is_array(input)
 	not has_healthcheck
 	msg := "Dockerfile must define a native HEALTHCHECK instruction"
 }

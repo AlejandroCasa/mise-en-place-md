@@ -81,6 +81,20 @@ repos:
         files: ^(Dockerfile|policy/.*\.rego)$
         pass_filenames: false
 
+      - id: conftest-k8s
+        name: conftest (OPA/Rego Kubernetes Policy)
+        entry: conftest test k8s/ --policy policy/k8s.rego
+        language: system
+        files: ^(k8s/.*\.ya?ml|policy/.*\.rego)$
+        pass_filenames: false
+
+      - id: conftest-verify
+        name: conftest verify (OPA/Rego Policy Unit Tests)
+        entry: conftest verify --policy policy
+        language: system
+        files: ^policy/.*\.rego$
+        pass_filenames: false
+
       - id: zizmor-workflows
         name: zizmor (GitHub Actions Security)
         entry: zizmor .github/workflows/

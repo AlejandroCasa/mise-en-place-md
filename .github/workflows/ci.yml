@@ -174,10 +174,14 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
-      - name: Verify Dockerfile with OPA/Rego policy (Conftest)
+      - name: Verify Dockerfile and Kubernetes manifests with OPA/Rego policy (Conftest)
         run: |
           docker run --rm -v "${{ github.workspace }}:/project:ro" \
+            openpolicyagent/conftest:v0.56.0 verify --policy /project/policy
+          docker run --rm -v "${{ github.workspace }}:/project:ro" \
             openpolicyagent/conftest:v0.56.0 test /project/Dockerfile --policy /project/policy/docker.rego
+          docker run --rm -v "${{ github.workspace }}:/project:ro" \
+            openpolicyagent/conftest:v0.56.0 test /project/k8s --policy /project/policy/k8s.rego
 
       - name: Build production container image
         run: docker build -t mise-en-place-md:ci .

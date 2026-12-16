@@ -34,6 +34,9 @@ check:
 	gitleaks detect --no-banner
 	zizmor .github/workflows/
 	conftest test Dockerfile --policy policy/docker.rego
+	conftest test k8s/ --policy policy/k8s.rego
+	conftest verify --policy policy
+	! command -v opa >/dev/null 2>&1 || opa test policy/ -v
 	uv run pytest --cov-fail-under=90
 	node --test tests/frontend/frontend.test.mjs
 
