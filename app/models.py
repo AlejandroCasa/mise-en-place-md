@@ -471,6 +471,21 @@ class ImproveTextResponse(BaseModel):
 
     improved_text: str
     model: str
+    quota_used: int = Field(default=0, ge=0)
+    quota_limit: int = Field(default=50, ge=0)
+    quota_remaining: int = Field(default=50, ge=0)
+
+
+class AIQuotaStatusResponse(BaseModel):
+    """Current UTC daily FinOps AI quota consumption and remaining allowance."""
+
+    used: int = Field(..., ge=0)
+    limit: int = Field(..., ge=0)
+    remaining: int = Field(..., ge=0)
+    configured: bool = Field(
+        default=False,
+        description="True when a Gemini API key is configured in runtime settings",
+    )
 
 
 class WineSuggestionPreviewRequest(BaseModel):

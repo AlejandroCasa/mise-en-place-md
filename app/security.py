@@ -179,8 +179,12 @@ class SecurityPerimeterMiddleware:
         limit = self._max_body_bytes() if callable(self._max_body_bytes) else self._max_body_bytes
         return max(1, int(limit))
 
-    def _select_limiter(self, path: str) -> tuple[str, TokenBucketRateLimiter] | None:
+    def _select_limiter(
+        self, path: str, method: str = "POST"
+    ) -> tuple[str, TokenBucketRateLimiter] | None:
         """Select the route-specific token-bucket limiter for sensitive endpoints."""
+        if path == "/api/ai/quota" and method.upper() == "GET":
+            return None
         if path.startswith("/api/ai/") or path == "/api/ai":
             return "ai", self.ai_limiter
         if path == "/api/upload":
@@ -189,7 +193,8 @@ class SecurityPerimeterMiddleware:
 
     async def _check_rate_limit(self, scope: Scope, send: Send, path: str) -> bool:
         """Enforce route rate limit; return True when request is permitted."""
-        selected = self._select_limiter(path)
+        method = str(scope.get("method", "GET"))
+        selected = self._select_limiter(path, method)
         if selected is None:
             return True
         bucket_name, limiter = selected

@@ -37,6 +37,7 @@ export const state = {
   bundleStatusMessage: "",
   iterationCompareA: 0,
   iterationCompareB: 1,
+  aiQuota: null,
 };
 
 export function extractSlugFromPath(pathname) {
@@ -383,4 +384,33 @@ export function extractTopPantryTerms(recipes = [], limit = 8) {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"))
     .slice(0, limit)
     .map(([term]) => term);
+}
+
+export function formatAIQuotaSummary(quota) {
+  if (!quota || typeof quota.limit !== "number" || typeof quota.remaining !== "number") {
+    return {
+      badgeText: "IA FinOps: --",
+      tooltipText: "Mejorar redacción gastronómica con Gemini IA",
+      statusClass: "",
+    };
+  }
+  const limit = Math.max(0, Math.trunc(Number(quota.limit) || 0));
+  const remaining = Math.max(0, Math.trunc(Number(quota.remaining) || 0));
+  const used = Math.max(0, Math.trunc(Number(quota.used) || 0));
+  const configured = quota.configured !== false;
+  const badgeText = configured
+    ? `IA FinOps: ${remaining}/${limit} hoy`
+    : `IA FinOps: ${remaining}/${limit} (sin clave)`;
+  const tooltipText = configured
+    ? `Mejorar redacción gastronómica con Gemini IA (${remaining}/${limit} restantes hoy UTC; ${used} usadas)`
+    : `Asistencia IA sin clave MISE_AI_API_KEY configurada (${remaining}/${limit} cuota diaria UTC)`;
+  let statusClass = "is-ok";
+  if (!configured) {
+    statusClass = "is-unconfigured";
+  } else if (remaining === 0) {
+    statusClass = "is-exhausted";
+  } else if (remaining <= Math.max(1, Math.floor(limit * 0.2))) {
+    statusClass = "is-low";
+  }
+  return { badgeText, tooltipText, statusClass };
 }

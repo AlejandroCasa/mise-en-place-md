@@ -63,6 +63,10 @@ export async function setRecipeTested(recipeId, tested) {
   });
 }
 
+export async function fetchAIQuotaStatus() {
+  return fetch("/api/ai/quota");
+}
+
 export async function improveTextWithAI(payload) {
   return fetch("/api/ai/improve-text", {
     method: "POST",

@@ -15,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import text
 
+from app import __version__
 from app.ai_text import (
     AIConfigurationError,
     AIProviderError,
     AIQuotaExceededError,
     ai_quota_tracker,
     improve_culinary_text,
+    resolve_ai_api_key,
 )
 from app.allergens import enrich_recipe_allergens
 from app.bundle import (
@@ -35,6 +37,7 @@ from app.database import SessionLocal, engine, settings
 from app.jsonld import render_recipe_jsonld
 from app.metrics import metrics_registry
 from app.models import (
+    AIQuotaStatusResponse,
     BundleImportResponse,
     CellarBottleRecipesResponse,
     CellarBottleSummary,
@@ -89,7 +92,7 @@ app = FastAPI(
         "Technical Recipe & Culinary R&D Platform backed by PostgreSQL "
         "with bidirectional Vinum Pulse wine pairing."
     ),
-    version="1.1.0",
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -320,6 +323,26 @@ def api_list_techniques() -> list[str]:
     return list(CANONICAL_TECHNIQUES)
 
 
+def _build_ai_quota_status() -> AIQuotaStatusResponse:
+    """Return current UTC daily FinOps AI quota consumption without side effects."""
+    limit = max(0, int(settings.ai_daily_limit))
+    used = max(0, int(ai_quota_tracker.snapshot()))
+    remaining = max(0, limit - used)
+    configured = bool(resolve_ai_api_key(settings.ai_api_key))
+    return AIQuotaStatusResponse(
+        used=used,
+        limit=limit,
+        remaining=remaining,
+        configured=configured,
+    )
+
+
+@app.get("/api/ai/quota", response_model=AIQuotaStatusResponse)
+def api_get_ai_quota() -> AIQuotaStatusResponse:
+    """Return remaining daily UTC FinOps quota for AI culinary text assistance."""
+    return _build_ai_quota_status()
+
+
 @app.post("/api/ai/improve-text", response_model=ImproveTextResponse)
 def api_improve_text(payload: ImproveTextRequest) -> ImproveTextResponse:
     """Improve a culinary subtitle, plating note, or chef note using Google Gemini."""
@@ -349,7 +372,14 @@ def api_improve_text(payload: ImproveTextRequest) -> ImproveTextResponse:
         metrics_registry.record_ai_request("provider_error")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     metrics_registry.record_ai_request("success")
-    return ImproveTextResponse(improved_text=improved, model=model_used)
+    quota = _build_ai_quota_status()
+    return ImproveTextResponse(
+        improved_text=improved,
+        model=model_used,
+        quota_used=quota.used,
+        quota_limit=quota.limit,
+        quota_remaining=quota.remaining,
+    )
 
 
 @app.delete("/api/recipes/{recipe_id}")

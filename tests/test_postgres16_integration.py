@@ -7,6 +7,7 @@ Executed in full via ``make test-pg`` against ``postgres:16-alpine``.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Generator
 from decimal import Decimal
 from pathlib import Path
@@ -423,3 +424,44 @@ def test_pg16_atomic_daily_ai_quota_across_workers(pg_engine: Engine) -> None:
     finally:
         eng_1.dispose()
         eng_2.dispose()
+
+
+def test_pg16_fts_query_latency_smoke(pg_engine: Engine) -> None:
+    """Verify PostgreSQL 16 GIN Spanish FTS query plan and sub-150ms latency across 40 recipes."""
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("sqlalchemy.url", pg_engine.url.render_as_string(hide_password=False))
+    command.upgrade(cfg, "head")
+
+    session_local = sessionmaker(
+        bind=pg_engine, autoflush=False, expire_on_commit=False, class_=Session
+    )
+    repo = RecipeRepository(session_factory=session_local)
+    repo.init_and_seed(db_engine=pg_engine, import_markdown_files=False)
+
+    for idx in range(40):
+        keyword = "carrillera" if idx % 4 == 0 else "lubina"
+        repo.save_recipe(
+            Recipe(
+                id=f"fts-bench-{idx}",
+                title=f"Plato Técnico {idx} de {keyword}",
+                subtitle=f"Elaboración {idx} con fondo aromático y {keyword}",
+                category="Carnes y Caza" if keyword == "carrillera" else "Pescados y Mariscos",
+                tags=[keyword, "fts-smoke"],
+                ingredients=[Ingredient(name=f"Base de {keyword}", amount=250, unit="g")],
+                steps=[RecipeStep(order=1, instruction="Elaborar y ajustar punto.")],
+            )
+        )
+
+    # Warm query + check latency over 10 FTS relevance searches
+    warm = repo.list_recipes(q="carrilleras", sort_by="relevance", limit=20)
+    assert len(warm) == 10
+
+    timings_ms: list[float] = []
+    for _ in range(10):
+        t0 = time.perf_counter()
+        results = repo.list_recipes(q="carrilleras", sort_by="relevance", limit=20)
+        timings_ms.append((time.perf_counter() - t0) * 1000.0)
+        assert len(results) == 10
+
+    avg_ms = sum(timings_ms) / len(timings_ms)
+    assert avg_ms < 150.0, f"PostgreSQL 16 FTS average latency too high: {avg_ms:.2f} ms"

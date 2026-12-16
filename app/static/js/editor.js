@@ -11,13 +11,49 @@ import {
   ICONS,
   WINE_TYPE_ES,
 } from "./constants.js";
-import { escapeHtml, state } from "./state.js";
+import { escapeHtml, formatAIQuotaSummary, state } from "./state.js";
 import { renderEmptyState, renderRecipeDetail } from "./recipe-detail.js";
+
+export function renderAIQuotaIndicatorHtml(quota = state.aiQuota) {
+  const summary = formatAIQuotaSummary(quota);
+  const cls = summary.statusClass ? ` ${summary.statusClass}` : "";
+  return `<span id="editor-ai-quota-pill" class="meta-pill ai-quota-pill${cls}" title="${escapeHtml(summary.tooltipText)}">${escapeHtml(summary.badgeText)}</span>`;
+}
+
+export function updateEditorAIQuotaUI(quota = state.aiQuota) {
+  if (typeof document === "undefined") return;
+  const summary = formatAIQuotaSummary(quota);
+  const pill = document.getElementById("editor-ai-quota-pill");
+  if (pill) {
+    pill.textContent = summary.badgeText;
+    pill.title = summary.tooltipText;
+    pill.className = summary.statusClass
+      ? `meta-pill ai-quota-pill ${summary.statusClass}`
+      : "meta-pill ai-quota-pill";
+  }
+  for (const btn of document.querySelectorAll('button[data-action="improve-text-ai"]')) {
+    btn.title = summary.tooltipText;
+  }
+}
+
+export async function refreshEditorAIQuota() {
+  try {
+    const res = await api.fetchAIQuotaStatus();
+    if (!res.ok) return null;
+    const quota = await res.json();
+    state.aiQuota = quota;
+    updateEditorAIQuotaUI(quota);
+    return quota;
+  } catch {
+    return null;
+  }
+}
 
 export function openDraftInEditor(draft) {
   state.editingOriginalId = null;
   state.editingDraft = structuredClone(draft);
   renderRecipeEditor();
+  void refreshEditorAIQuota();
 }
 
 export function openRecipeEditor(recipeId = null) {
@@ -77,6 +113,7 @@ export function openRecipeEditor(recipeId = null) {
     state.editingDraft.allergen_overrides = { include: [], exclude: [], notes: "" };
   }
   renderRecipeEditor();
+  void refreshEditorAIQuota();
 }
 
 export function syncDraftScalarsFromDOM() {
@@ -122,6 +159,7 @@ export function renderRecipeEditor() {
   if (!container || !state.editingDraft) return;
 
   const d = state.editingDraft;
+  const aiSummary = formatAIQuotaSummary(state.aiQuota);
   const otherRecipes = state.allRecipes.filter(
     (r) => r.id !== state.editingOriginalId
   );
@@ -144,6 +182,7 @@ export function renderRecipeEditor() {
           </h1>
         </div>
         <div class="sheet-actions">
+          ${renderAIQuotaIndicatorHtml(state.aiQuota)}
           <button type="button" data-action="cancel-editor" class="btn btn-secondary">Cancelar</button>
           <button type="button" data-action="save-editor" class="btn btn-accent">Guardar receta</button>
         </div>
@@ -170,7 +209,7 @@ export function renderRecipeEditor() {
           <div class="col-8">
             <div class="field-label-row">
               <label for="ed-subtitle" class="field-label">Subtítulo gastronómico</label>
-              <button type="button" data-action="improve-text-ai" data-ai-field="subtitle" class="btn-ai-improve" title="Mejorar redacción gastronómica con Gemini IA">
+              <button type="button" data-action="improve-text-ai" data-ai-field="subtitle" class="btn-ai-improve" title="${escapeHtml(aiSummary.tooltipText)}">
                 ${ICONS.sparkles} <span>Mejorar texto</span>
               </button>
             </div>
@@ -527,7 +566,7 @@ export function renderRecipeEditor() {
           <div>
             <div class="field-label-row">
               <label for="ed-plating-notes" class="field-label">Emplatado, acabado y pase</label>
-              <button type="button" data-action="improve-text-ai" data-ai-field="plating_notes" class="btn-ai-improve" title="Mejorar notas de emplatado con Gemini IA">
+              <button type="button" data-action="improve-text-ai" data-ai-field="plating_notes" class="btn-ai-improve" title="${escapeHtml(aiSummary.tooltipText)}">
                 ${ICONS.sparkles} <span>Mejorar texto</span>
               </button>
             </div>
@@ -536,7 +575,7 @@ export function renderRecipeEditor() {
           <div>
             <div class="field-label-row">
               <label for="ed-chef-notes" class="field-label">Notas técnicas y conservación</label>
-              <button type="button" data-action="improve-text-ai" data-ai-field="chef_notes" class="btn-ai-improve" title="Mejorar notas técnicas con Gemini IA">
+              <button type="button" data-action="improve-text-ai" data-ai-field="chef_notes" class="btn-ai-improve" title="${escapeHtml(aiSummary.tooltipText)}">
                 ${ICONS.sparkles} <span>Mejorar texto</span>
               </button>
             </div>
@@ -749,6 +788,7 @@ export async function improveEditorFieldWithAI(field, btnEl) {
       } catch {
         // ignore JSON parse error
       }
+      void refreshEditorAIQuota();
       alert(detail);
       return;
     }
@@ -756,6 +796,17 @@ export async function improveEditorFieldWithAI(field, btnEl) {
     if (data.improved_text) {
       targetEl.value = data.improved_text;
       state.editingDraft[field] = data.improved_text;
+    }
+    if (typeof data.quota_remaining === "number" && typeof data.quota_limit === "number") {
+      state.aiQuota = {
+        used: Number(data.quota_used) || 0,
+        limit: data.quota_limit,
+        remaining: data.quota_remaining,
+        configured: true,
+      };
+      updateEditorAIQuotaUI(state.aiQuota);
+    } else {
+      void refreshEditorAIQuota();
     }
   } catch {
     alert("Error de red al contactar con el servicio de mejora de texto.");

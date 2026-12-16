@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import Engine, func, inspect, select, text
+from sqlalchemy import Engine, TextClause, func, inspect, select, text
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.allergens import enrich_recipe_allergens, parse_exclude_allergens
@@ -76,39 +76,77 @@ def _clean_opt(value: str | None) -> str | None:
     return stripped or None
 
 
+def _ensure_postgres_schema_columns(db_engine: Engine) -> None:
+    """Apply idempotent PostgreSQL column/table upgrades for pre-0005 databases."""
+    insp = inspect(db_engine)
+    with db_engine.begin() as conn:
+        if insp.has_table("recipes", schema="culinary"):
+            conn.execute(
+                text(
+                    "ALTER TABLE culinary.recipes "
+                    "ADD COLUMN IF NOT EXISTS tested boolean NOT NULL DEFAULT false"
+                )
+            )
+            conn.execute(
+                text(
+                    "ALTER TABLE culinary.recipes "
+                    "ADD COLUMN IF NOT EXISTS allergen_overrides jsonb NOT NULL DEFAULT '{}'::jsonb"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS culinary.ai_daily_quota ("
+                    "usage_date date PRIMARY KEY, "
+                    "request_count integer NOT NULL DEFAULT 0 CHECK (request_count >= 0), "
+                    "updated_at timestamptz NOT NULL DEFAULT now())"
+                )
+            )
+        if insp.has_table("recipe_ingredients", schema="culinary"):
+            conn.execute(
+                text(
+                    "ALTER TABLE culinary.recipe_ingredients "
+                    "ADD COLUMN IF NOT EXISTS unit_cost_eur numeric(10, 4)"
+                )
+            )
+
+
+_SQLITE_COLUMN_UPGRADES: dict[tuple[str, str], TextClause] = {
+    ("recipes", "tested"): text("ALTER TABLE recipes ADD COLUMN tested BOOLEAN NOT NULL DEFAULT 0"),
+    ("recipes", "allergen_overrides"): text(
+        "ALTER TABLE recipes ADD COLUMN allergen_overrides JSON NOT NULL DEFAULT '{}'"
+    ),
+    ("recipe_ingredients", "unit_cost_eur"): text(
+        "ALTER TABLE recipe_ingredients ADD COLUMN unit_cost_eur NUMERIC(10, 4)"
+    ),
+}
+
+
+def _ensure_sqlite_column(
+    db_engine: Engine,
+    table_name: str,
+    column_name: str,
+) -> None:
+    """Add a missing column to a SQLite table if absent using static DDL."""
+    stmt = _SQLITE_COLUMN_UPGRADES[(table_name, column_name)]
+    insp = inspect(db_engine)
+    if not insp.has_table(table_name):
+        return
+    cols = {col["name"] for col in insp.get_columns(table_name)}
+    if column_name not in cols:
+        with db_engine.begin() as conn:
+            conn.execute(stmt)
+
+
 def _ensure_schema_columns(db_engine: Engine) -> None:
     """Apply idempotent schema updates when upgrading pre-0005 databases."""
-    insp = inspect(db_engine)
     if db_engine.dialect.name == "postgresql":
-        if insp.has_table("recipes", schema="culinary"):
-            with db_engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "ALTER TABLE culinary.recipes "
-                        "ADD COLUMN IF NOT EXISTS allergen_overrides jsonb NOT NULL DEFAULT '{}'::jsonb"
-                    )
-                )
-                conn.execute(
-                    text(
-                        "CREATE TABLE IF NOT EXISTS culinary.ai_daily_quota ("
-                        "usage_date date PRIMARY KEY, "
-                        "request_count integer NOT NULL DEFAULT 0 CHECK (request_count >= 0), "
-                        "updated_at timestamptz NOT NULL DEFAULT now())"
-                    )
-                )
+        _ensure_postgres_schema_columns(db_engine)
         return
 
-    if insp.has_table("recipes"):
-        cols = {col["name"] for col in insp.get_columns("recipes")}
-        if "allergen_overrides" not in cols:
-            with db_engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "ALTER TABLE recipes "
-                        "ADD COLUMN allergen_overrides JSON NOT NULL DEFAULT '{}'"
-                    )
-                )
-    if not insp.has_table("ai_daily_quota"):
+    _ensure_sqlite_column(db_engine, "recipes", "tested")
+    _ensure_sqlite_column(db_engine, "recipes", "allergen_overrides")
+    _ensure_sqlite_column(db_engine, "recipe_ingredients", "unit_cost_eur")
+    if not inspect(db_engine).has_table("ai_daily_quota"):
         with db_engine.begin() as conn:
             conn.execute(
                 text(

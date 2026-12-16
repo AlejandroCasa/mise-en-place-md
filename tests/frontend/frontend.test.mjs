@@ -14,6 +14,7 @@ import {
   extractSlugFromPath,
   extractTopPantryTerms,
   filterAndSortRecipes,
+  formatAIQuotaSummary,
   formatDuration,
   formatNumber,
   getBaseWeightTotal,
@@ -509,4 +510,42 @@ test("shopping unit normalization, aisle grouping, localStorage pantry, and Mark
   assert.ok(wa.includes("*Carnicería y Charcutería*"));
   assert.ok(!wa.includes("Arroz bomba"));
   assert.ok(wa.includes("Omitidos 1 ingredientes ya disponibles en despensa"));
+});
+
+test("AI FinOps daily quota helper and editor indicator are XSS-safe and emoji-free", async () => {
+  const apiMod = await import("../../app/static/js/api.js");
+  const editorMod = await import("../../app/static/js/editor.js");
+  assert.equal(typeof apiMod.fetchAIQuotaStatus, "function");
+  assert.equal(typeof editorMod.renderAIQuotaIndicatorHtml, "function");
+
+  const healthy = formatAIQuotaSummary({ used: 5, limit: 50, remaining: 45, configured: true });
+  assert.equal(healthy.badgeText, "IA FinOps: 45/50 hoy");
+  assert.equal(healthy.statusClass, "is-ok");
+  assert.ok(healthy.tooltipText.includes("45/50 restantes hoy UTC"));
+
+  const low = formatAIQuotaSummary({ used: 45, limit: 50, remaining: 5, configured: true });
+  assert.equal(low.statusClass, "is-low");
+
+  const exhausted = formatAIQuotaSummary({ used: 50, limit: 50, remaining: 0, configured: true });
+  assert.equal(exhausted.statusClass, "is-exhausted");
+
+  const unconfigured = formatAIQuotaSummary({ used: 0, limit: 50, remaining: 50, configured: false });
+  assert.equal(unconfigured.statusClass, "is-unconfigured");
+  assert.ok(unconfigured.badgeText.includes("sin clave"));
+
+  const pillHtml = editorMod.renderAIQuotaIndicatorHtml({
+    used: 2,
+    limit: 20,
+    remaining: 18,
+    configured: true,
+  });
+  assert.ok(pillHtml.includes('id="editor-ai-quota-pill"'));
+  assert.ok(pillHtml.includes("IA FinOps: 18/20 hoy"));
+  assert.ok(!pillHtml.includes("<script>"));
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(pillHtml), false);
+
+  const editorSrc = fs.readFileSync(path.join(STATIC_DIR, "js", "editor.js"), "utf8");
+  assert.ok(editorSrc.includes("refreshEditorAIQuota"));
+  assert.ok(editorSrc.includes("renderAIQuotaIndicatorHtml"));
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(editorSrc), false);
 });

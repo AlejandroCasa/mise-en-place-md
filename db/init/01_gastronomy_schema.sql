@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS culinary.recipes (
     subtitle        text NOT NULL DEFAULT '',
     category        text NOT NULL DEFAULT 'Principal',
     is_subrecipe    boolean NOT NULL DEFAULT false,
+    tested          boolean NOT NULL DEFAULT false,
     difficulty      smallint NOT NULL DEFAULT 3 CHECK (difficulty BETWEEN 1 AND 5),
     rating          numeric(3, 2) NOT NULL DEFAULT 0.00 CHECK (rating BETWEEN 0 AND 5),
     servings        numeric(8, 2) NOT NULL DEFAULT 4.00 CHECK (servings > 0),

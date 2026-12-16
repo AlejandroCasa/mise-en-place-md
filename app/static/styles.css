@@ -3056,3 +3056,32 @@ body.kitchen-mode #recipe-costing-slot {
     grid-template-columns: 1fr;
   }
 }
+
+.ai-quota-pill {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  border: 1px solid var(--hairline);
+}
+
+.ai-quota-pill.is-ok {
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+  border-color: var(--ready-border);
+}
+
+.ai-quota-pill.is-low {
+  background-color: var(--flame-blue-tint);
+  color: var(--flame-blue);
+  border-color: var(--flame-blue-border);
+}
+
+.ai-quota-pill.is-exhausted {
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+  border-color: var(--thermal-border);
+}
+
+.ai-quota-pill.is-unconfigured {
+  background-color: var(--recessed-well);
+  color: var(--ink-tertiary);
+}
