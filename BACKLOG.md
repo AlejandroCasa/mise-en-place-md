@@ -2,6 +2,13 @@
 
 This file tracks prioritized engineering improvements, technical debt, and completed milestones for **Mise en Place MD (`mise-en-place-md`)**.
 
+## Sprint `2026-W52` (Final Micro-Sprint — Gastronomic Triad Bridge with `Larder-Ledger` -> `v1.0.0` Closure)
+
+> **Release Closure Rule**: Upon completion of this `Larder-Ledger` integration micro-sprint, run `release-and-merge-train` (merge stacked tip to `main`, tag `v1.0.0`, prune `feat/*`) and transition `Mise-en-Place-MD` to `ciclo_sprint: cerrado` (or `pausado` in live Homelab use).
+
+- [x] **[homelab/add-larder-ledger-to-triad-compose]** Extend `deploy/homelab/docker-compose.yml`, `Caddyfile` (`larder.localhost` + `/larder/*`), `.env.example`, `README.md`, and `db/init/01_gastronomy_schema.sql` (`CREATE SCHEMA IF NOT EXISTS inventory;` with zero cross-schema FKs) to run the full 3-service Gastronomic Triad (`PostgreSQL 16` + `Mise en Place MD` `:8001` + `Vinum Pulse` `:8000` + `Larder-Ledger` `:8002` + `Caddy` `:8080/:8443`), plus `MISE_CORS_ORIGINS` updates and contract tests — `feat/w52-p0-sprint`, `9ad9c7b`, `2026-12-20`, [[ADR-0068-mise-en-place-w52-p0-homelab-triad-larder-compose]] (Impact: High | Effort: S)
+- [ ] **[feat/larder-fefo-what-to-cook-and-outbox-bridge]** Connect `Mise en Place MD` to `Larder-Ledger` over HTTP/PG16 Outbox (zero cross-schema FKs): power the "¿Qué cocino hoy?" filter with live FEFO expiring-in-48h stock coverage (`>= 80%` ingredient match) and emit a `culinary.recipe_cooked` event (or API call) to deduct consumed ingredients from `Larder-Ledger` double-entry inventory; then align `1.0.0` GA and close (Impact: High | Effort: M)
+
 ## 🎯 Completed Sprint (`2026-W51` P1 — Unified Homelab PG16 Stack, K8s/OPA Parity, `v1.0.0-rc1` & AI Quota UI)
 
 - [x] **[homelab/unified-pg16-gastronomy-compose]** Unified Homelab Compose stack (`deploy/homelab/docker-compose.yml`, `Caddyfile`, `.env.example`, `README.md`, `backup_pg.sh`): orchestrates shared `postgres:16-alpine` (`culinary`, `enology`, `pairing` via `../../db/init/01_gastronomy_schema.sql` with `tested` schema parity), `mise-en-place-md` (`8001:8000`), sibling `vinum-pulse` (`8000:8000`), and `Caddy` reverse proxy (`mise.localhost` / `vinum.localhost`), plus custom-format `pg_dump --format=custom` backup/retention CLI (`backup_pg.sh`) and contract/rotation tests — `feat/w51-p1-sprint`, `f3c993e`, `aac5829`, `2026-12-16`, [[ADR-0065-mise-en-place-w51-p1-homelab-pg16-compose-and-v1-rc1-parity]] (Impact: High | Effort: M)
