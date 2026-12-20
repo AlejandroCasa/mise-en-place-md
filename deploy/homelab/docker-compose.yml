@@ -36,7 +36,7 @@ services:
     environment:
       MISE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-gastronomy}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/homelab/.env}@postgres:5432/${POSTGRES_DB:-gastronomy}
       MISE_VINUM_PULSE_BASE_URL: ${MISE_VINUM_PULSE_BASE_URL:-http://127.0.0.1:8000}
-      MISE_CORS_ORIGINS: ${MISE_CORS_ORIGINS:-http://127.0.0.1:8000,http://127.0.0.1:8001,http://localhost:8000,http://localhost:8001,http://mise.localhost:8080,http://vinum.localhost:8080}
+      MISE_CORS_ORIGINS: ${MISE_CORS_ORIGINS:-http://127.0.0.1:8000,http://127.0.0.1:8001,http://127.0.0.1:8002,http://localhost:8000,http://localhost:8001,http://localhost:8002,http://mise.localhost:8080,http://vinum.localhost:8080,http://larder.localhost:8080}
       MISE_AI_API_KEY: ${MISE_AI_API_KEY:-}
       MISE_AI_DAILY_LIMIT: ${MISE_AI_DAILY_LIMIT:-50}
     volumes:
@@ -86,6 +86,35 @@ services:
     networks:
       - gastronomy_net
 
+  larder-ledger:
+    image: ${LARDER_IMAGE:-larder-ledger:0.1.0}
+    build:
+      context: ${LARDER_BUILD_CONTEXT:-../../../larder-ledger}
+      dockerfile: Dockerfile
+    container_name: gastronomy-homelab-larder
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${LARDER_PORT:-8002}:8002"
+    environment:
+      LARDER_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-gastronomy}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in deploy/homelab/.env}@postgres:5432/${POSTGRES_DB:-gastronomy}
+      LARDER_MISE_BASE_URL: ${LARDER_MISE_BASE_URL:-http://mise-en-place:8000}
+      LARDER_VINUM_BASE_URL: ${LARDER_VINUM_BASE_URL:-http://vinum-pulse:8000}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - gastronomy_net
+
   caddy:
     image: caddy:2.9-alpine
     container_name: gastronomy-homelab-caddy
@@ -95,12 +124,15 @@ services:
         condition: service_healthy
       vinum-pulse:
         condition: service_healthy
+      larder-ledger:
+        condition: service_healthy
     ports:
       - "${CADDY_HTTP_PORT:-8080}:80"
       - "${CADDY_HTTPS_PORT:-8443}:443"
     environment:
       MISE_SITE_ADDRESS: ${MISE_SITE_ADDRESS:-http://mise.localhost}
       VINUM_SITE_ADDRESS: ${VINUM_SITE_ADDRESS:-http://vinum.localhost}
+      LARDER_SITE_ADDRESS: ${LARDER_SITE_ADDRESS:-http://larder.localhost}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - gastronomy_homelab_caddy_data:/data

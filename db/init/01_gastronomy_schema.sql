@@ -1,10 +1,12 @@
 -- Shared Gastronomy Ecosystem Schema (PostgreSQL 16+)
--- Bounded Contexts: culinary (Mise en Place MD), enology (Vinum Pulse), pairing (Bridge)
+-- Bounded Contexts: culinary (Mise en Place MD), enology (Vinum Pulse), pairing (Bridge), inventory (Larder-Ledger)
 -- Follows ADR-0030 & PostgreSQL best practices (IDENTITY PKs, numeric money, explicit FK indexes, GIN)
 
 CREATE SCHEMA IF NOT EXISTS culinary;
 CREATE SCHEMA IF NOT EXISTS enology;
 CREATE SCHEMA IF NOT EXISTS pairing;
+-- Reserved empty schema; Larder-Ledger Alembic migrations own all inventory.* tables (zero cross-schema FKs).
+CREATE SCHEMA IF NOT EXISTS inventory;
 
 -- =============================================================================
 -- 1. CULINARY SCHEMA (Owned by Mise en Place MD)

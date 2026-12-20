@@ -19,6 +19,14 @@
 	}
 }
 
+{$LARDER_SITE_ADDRESS:http://larder.localhost} {
+	encode zstd gzip
+	reverse_proxy larder-ledger:8002 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
 :80 {
 	encode zstd gzip
 
@@ -40,7 +48,14 @@
 		}
 	}
 
+	handle_path /larder/* {
+		reverse_proxy larder-ledger:8002 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
 	handle {
-		respond "Gastronomy Homelab Proxy: use mise.localhost (Mise en Place MD) or vinum.localhost (Vinum Pulse)" 200
+		respond "Gastronomy Homelab Proxy: use mise.localhost (Mise en Place MD), vinum.localhost (Vinum Pulse), or larder.localhost (Larder-Ledger)" 200
 	}
 }

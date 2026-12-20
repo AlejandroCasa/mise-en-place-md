@@ -76,7 +76,7 @@ def _isolated_quota_client(
 
 
 def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
-    """Verify deploy/homelab unified PG16 + Mise + Vinum + Caddy artifacts and zero hardcoded secrets."""
+    """Verify deploy/homelab unified PG16 + Mise + Vinum + Larder + Caddy artifacts and zero hardcoded secrets."""
     homelab_dir = REPO_ROOT / "deploy" / "homelab"
     compose_path = homelab_dir / "docker-compose.yml"
     caddy_path = homelab_dir / "Caddyfile"
@@ -89,7 +89,7 @@ def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
 
     compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     services = compose["services"]
-    assert {"postgres", "mise-en-place", "vinum-pulse", "caddy"} <= set(services)
+    assert {"postgres", "mise-en-place", "vinum-pulse", "larder-ledger", "caddy"} <= set(services)
 
     pg = services["postgres"]
     assert pg["image"] == "postgres:16-alpine"
@@ -99,6 +99,12 @@ def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
     mise = services["mise-en-place"]
     assert "${MISE_PORT:-8001}:8000" in mise["ports"]
     assert "${POSTGRES_PASSWORD:?" in mise["environment"]["MISE_DATABASE_URL"]
+    for cors_origin in (
+        "http://127.0.0.1:8002",
+        "http://localhost:8002",
+        "http://larder.localhost:8080",
+    ):
+        assert cors_origin in mise["environment"]["MISE_CORS_ORIGINS"]
     assert "no-new-privileges:true" in mise["security_opt"]
     assert "ALL" in mise["cap_drop"]
     assert "/healthz" in " ".join(mise["healthcheck"]["test"])
@@ -110,14 +116,41 @@ def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
     assert "no-new-privileges:true" in vinum["security_opt"]
     assert "ALL" in vinum["cap_drop"]
 
+    larder = services["larder-ledger"]
+    assert larder["image"] == "${LARDER_IMAGE:-larder-ledger:0.1.0}"
+    assert "${LARDER_PORT:-8002}:8002" in larder["ports"]
+    assert "../../../larder-ledger" in str(larder["build"]["context"])
+    assert larder["build"]["dockerfile"] == "Dockerfile"
+    assert larder["depends_on"]["postgres"]["condition"] == "service_healthy"
+    assert "${POSTGRES_PASSWORD:?" in larder["environment"]["LARDER_DATABASE_URL"]
+    assert (
+        larder["environment"]["LARDER_MISE_BASE_URL"]
+        == "${LARDER_MISE_BASE_URL:-http://mise-en-place:8000}"
+    )
+    assert (
+        larder["environment"]["LARDER_VINUM_BASE_URL"]
+        == "${LARDER_VINUM_BASE_URL:-http://vinum-pulse:8000}"
+    )
+    assert "no-new-privileges:true" in larder["security_opt"]
+    assert "ALL" in larder["cap_drop"]
+    assert "http://127.0.0.1:8002/healthz" in " ".join(larder["healthcheck"]["test"])
+
     caddy = services["caddy"]
     assert "./Caddyfile:/etc/caddy/Caddyfile:ro" in caddy["volumes"]
     assert caddy["depends_on"]["mise-en-place"]["condition"] == "service_healthy"
     assert caddy["depends_on"]["vinum-pulse"]["condition"] == "service_healthy"
+    assert caddy["depends_on"]["larder-ledger"]["condition"] == "service_healthy"
+    assert (
+        caddy["environment"]["LARDER_SITE_ADDRESS"]
+        == "${LARDER_SITE_ADDRESS:-http://larder.localhost}"
+    )
 
     caddy_text = caddy_path.read_text(encoding="utf-8")
     assert "reverse_proxy mise-en-place:8000" in caddy_text
     assert "reverse_proxy vinum-pulse:8000" in caddy_text
+    assert "reverse_proxy larder-ledger:8002" in caddy_text
+    assert "larder.localhost" in caddy_text
+    assert "handle_path /larder/*" in caddy_text
     assert "/caddy-healthz" in caddy_text
 
     env_text = env_example_path.read_text(encoding="utf-8")
@@ -127,13 +160,39 @@ def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
         "POSTGRES_PASSWORD=change-me-local-dev-only",
         "MISE_PORT=8001",
         "VINUM_PORT=8000",
+        "LARDER_PORT=8002",
+        "LARDER_IMAGE=larder-ledger:0.1.0",
+        "LARDER_BUILD_CONTEXT=../../../larder-ledger",
+        "LARDER_SITE_ADDRESS=http://larder.localhost",
+        "LARDER_MISE_BASE_URL=http://mise-en-place:8000",
+        "LARDER_VINUM_BASE_URL=http://vinum-pulse:8000",
+        "http://127.0.0.1:8002",
+        "http://localhost:8002",
+        "http://larder.localhost:8080",
         "PG_BACKUP_RETENTION_DAYS=",
     ):
         assert required_var in env_text
 
     readme_text = readme_path.read_text(encoding="utf-8")
+    assert "Larder-Ledger" in readme_text
+    assert "larder.localhost" in readme_text
+    assert "/larder/*" in readme_text
+    assert "inventory" in readme_text
+    assert "alembic upgrade head" in readme_text
     assert "backup_pg.sh" in readme_text
     assert "pg_restore" in readme_text
+
+
+def test_init_sql_reserves_inventory_schema_without_cross_schema_fks() -> None:
+    """Verify 01_gastronomy_schema.sql creates empty inventory schema with zero cross-schema FKs."""
+    init_sql = (REPO_ROOT / "db" / "init" / "01_gastronomy_schema.sql").read_text(encoding="utf-8")
+    assert "CREATE SCHEMA IF NOT EXISTS inventory;" in init_sql
+    normalized = init_sql.lower()
+    assert "create table if not exists inventory." not in normalized
+    assert "create table inventory." not in normalized
+    assert "references inventory." not in normalized
+    assert "on inventory." not in normalized
+    assert "create or replace view inventory." not in normalized
 
 
 def test_homelab_backup_pg_script_invariants_and_rotation(tmp_path: Path) -> None:
