@@ -14,6 +14,7 @@ flowchart LR
   API --> Repo["RecipeRepository + DAG Validator"]
   Repo --> PG[("PostgreSQL 16 (culinary / enology / pairing) or SQLite")]
   API <-->|"Pairing Bridge"| Vinum["Vinum Pulse (:8000)"]
+  API <-->|"HTTP ACL (FEFO & Consume)"| Larder["Larder-Ledger (:8002)"]
 ```
 
 - **Dual Persistence Mode**: Starts immediately with local SQLite (`mise_en_place.db`) for zero-dependency evaluation, and upgrades transparently to shared PostgreSQL 16 (`culinary`, `enology`, and `pairing` schemas managed with Alembic) with Spanish `tsvector` + GIN full-text search.
@@ -73,6 +74,8 @@ Configured via environment variables or `.env` (see `.env.example`):
 | `MISE_PORT` | `8001` | HTTP bind port (coexists alongside Vinum Pulse on `8000`) |
 | `MISE_DATABASE_URL` | `sqlite:///./mise_en_place.db` | SQLAlchemy 2.0 connection URL (`postgresql+psycopg://...` in Docker/Postgres mode) |
 | `MISE_VINUM_PULSE_BASE_URL` | `http://127.0.0.1:8000` | Base URL for cross-service Vinum Pulse sommelier integration |
+| `MISE_LARDER_LEDGER_BASE_URL` | `http://127.0.0.1:8002` | Base URL for Larder-Ledger HTTP Anti-Corruption Bridge (`http://larder-ledger:8002` in Compose) |
+| `MISE_LARDER_TIMEOUT_SECONDS` | `3.0` | Bounded timeout (seconds) for Larder-Ledger HTTP calls before degrading gracefully |
 | `MISE_MAX_UPLOAD_BYTES` | `5242880` | Max image upload size in bytes before returning HTTP `413` |
 | `MISE_MAX_BUNDLE_UPLOAD_BYTES` | `10485760` | Max `.zip` backup bundle upload size in bytes before returning HTTP `413` |
 | `MISE_MAX_REQUEST_BODY_BYTES` | `8388608` | Global HTTP request body size cap in bytes before returning HTTP `413` |
@@ -91,7 +94,7 @@ Governed at **Level `L2`** under the workspace `L0–L4` Quality & DevSecOps sta
 
 ```bash
 make test             # Backend pytest (>=90% coverage, 0 warnings) + Frontend node:test suite
-make test-pg          # Live PostgreSQL 16 integration smoke suite (Alembic 0001..0005, Spanish FTS, pairing FK)
+make test-pg          # Live PostgreSQL 16 integration smoke suite (Alembic 0001..0006, Spanish FTS, pairing FK)
 make test-e2e          # Headless Chromium Playwright E2E suite (A4 print, allergens filter, pantry reload)
 make check            # Full 1:1 L2 local/CI parity gate (standard, lockfile, ruff, mypy --strict, xenon, bandit, semgrep, pip-audit, gitleaks, zizmor, conftest, tests)
 make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH image scan
@@ -99,9 +102,9 @@ make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH i
 
 ### Repository Layout
 ```text
-├── alembic/              # Incremental database schema migrations (0001..0005)
+├── alembic/              # Incremental database schema migrations (0001..0006)
 ├── app/
-│   ├── repo/             # Modular repository internals (mappers, search, dag, mutations, pairing)
+│   ├── repo/             # Modular repository internals (mappers, search, dag, mutations, pairing, outbox)
 │   ├── static/           # Modular native ES6 frontend (js/*.js, index.html, styles.css + A4 print)
 │   ├── ai_text.py        # Hardened httpx Gemini client (anti-SSRF allowlist, 429/5xx retries, DB-backed FinOps cap)
 │   ├── allergens.py      # Deterministic EU-14 allergen inference across sub-recipe DAGs & chef substitutions
@@ -110,8 +113,10 @@ make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH i
 │   ├── config.py         # Pydantic-settings configuration & FinOps/security caps
 │   ├── costing.py        # Ingredient food costing & combined wine per-guest economics
 │   ├── database.py       # SQLAlchemy 2.0 multi-schema engine (SQLite WAL + FKs / PostgreSQL 16)
-│   ├── db_models.py      # ORM entities (culinary, enology, pairing)
+│   ├── db_models.py      # ORM entities (culinary, enology, pairing, culinary.outbox_events)
 │   ├── jsonld.py         # Deterministic Schema.org Recipe JSON-LD exporter (XSS-escaped)
+│   ├── larder_bridge.py  # FEFO (<48h) matching engine & idempotent recipe_cooked stock deduction orchestrator
+│   ├── larder_client.py  # Bounded-timeout httpx Anti-Corruption Client for Larder-Ledger API
 │   ├── main.py           # FastAPI REST endpoints (/api/*, /metrics, /healthz) & lifespan bootstrap
 │   ├── metrics.py        # Deterministic Prometheus 0.0.4 metrics registry (bounded route cardinality)
 │   ├── models.py         # Strict Pydantic v2 domain contracts
@@ -130,7 +135,7 @@ make check-container  # Docker build + OPA/Rego Conftest + Trivy CRITICAL/HIGH i
 ├── policy/               # OPA/Rego security policies (docker.rego, k8s.rego, k8s_test.rego)
 ├── scripts/              # Deterministic operational CLIs (backup_db.py, run_pg_tests.py)
 ├── tests/                # Backend pytest suite & native ES module tests (tests/frontend/)
-├── CHANGELOG.md          # Release history aligned to SemVer / PEP 440 (1.0.0-rc1 / 1.0.0rc1)
+├── CHANGELOG.md          # Release history aligned to SemVer / PEP 440 (1.0.0 GA)
 ├── Dockerfile            # Multi-stage non-root container image (UID >= 10001)
 ├── docker-compose.yml    # PostgreSQL 16 + Mise en Place MD local stack
 └── Makefile              # Universal developer entrypoint (install, dev, test, check, docker)

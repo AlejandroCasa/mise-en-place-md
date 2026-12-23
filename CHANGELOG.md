@@ -2,6 +2,17 @@
 
 All notable changes to **Mise en Place MD** are documented in this file.
 
+## [1.0.0] - 2026-12-23
+
+### Added
+- **Larder-Ledger HTTP Anti-Corruption Bridge (`app/larder_client.py`, `app/larder_bridge.py`)**: Bounded-timeout `httpx` client with configurable offline transport and zero cross-schema FKs connecting to `Larder-Ledger` (`GET /api/v1/items`, `GET /api/v1/lots/radar?urgency=critical`, and idempotent `POST /api/v1/movements/consume`).
+- **Live FEFO `<48h` "¿Qué cocino hoy?" Filter**: Added `GET /api/larder/fefo-suggestions` (`min_coverage_pct=80`, `expiry_hours=48`, `require_expiring=true`, `limit=20`) with normalized Spanish/English token matching and graceful offline degradation, wired into the modular ES pantry bar (`Despensa FEFO (<48h)`) and recipe list coverage badges.
+- **`culinary.recipe_cooked` Outbox & Stock Deduction**: Added Alembic migration `0006_recipe_cooked_outbox.py` (`culinary.outbox_events` with parity in `db/init/01_gastronomy_schema.sql` and zero cross-schema FKs), `POST /api/recipes/{recipe_id}/cook` with DAG ingredient explosion, idempotent event persistence, and idempotent `Larder-Ledger` consumption (`mise-cook-{event_id}-{item_slug}`), plus `"Marcar Cocinada"` action button in the recipe detail view.
+- **Homelab Gastronomic Triad Integration (`deploy/homelab/`)**: Added `Larder-Ledger` (`:8002`) alongside `PostgreSQL 16`, `Mise en Place MD`, `Vinum Pulse`, and `Caddy`, reserving the empty `inventory` schema in `db/init/01_gastronomy_schema.sql`.
+
+### Changed
+- Aligned package, FastAPI OpenAPI, `uv.lock`, Kubernetes (`k8s/deployment.yaml`), OPA test fixtures, Homelab Compose (`MISE_IMAGE`), and documentation metadata to `1.0.0` GA.
+
 ## [1.0.0-rc1] - 2026-12-16
 
 ### Added
