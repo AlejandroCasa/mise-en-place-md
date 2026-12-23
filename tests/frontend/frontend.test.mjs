@@ -5,6 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  buildFefoSuggestionMap,
   buildRecipeQueryParams,
   checkRecipeEquipmentStatus,
   computeRecipeCostMetrics,
@@ -15,7 +16,9 @@ import {
   extractTopPantryTerms,
   filterAndSortRecipes,
   formatAIQuotaSummary,
+  formatCookResultSummary,
   formatDuration,
+  formatLarderFefoStatus,
   formatNumber,
   getBaseWeightTotal,
   matchIngredientsForStep,
@@ -548,4 +551,104 @@ test("AI FinOps daily quota helper and editor indicator are XSS-safe and emoji-f
   assert.ok(editorSrc.includes("refreshEditorAIQuota"));
   assert.ok(editorSrc.includes("renderAIQuotaIndicatorHtml"));
   assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(editorSrc), false);
+});
+
+test("Larder-Ledger FEFO filter, badges, and cook-recipe UI helpers are XSS-safe and emoji-free", async () => {
+  const apiMod = await import("../../app/static/js/api.js");
+  const filtersMod = await import("../../app/static/js/filters.js");
+  assert.equal(typeof apiMod.fetchLarderFefoSuggestions, "function");
+  assert.equal(typeof apiMod.markRecipeCooked, "function");
+  assert.equal(typeof filtersMod.renderPantryFefoControlHtml, "function");
+
+  const fefoData = {
+    larder_online: true,
+    degraded: false,
+    min_coverage_pct: 80,
+    expiry_hours: 48,
+    expiring_item_slugs: ["setas-shiitake", "<script>bad</script>"],
+    suggestions: [
+      {
+        recipe_id: "arroz-setas",
+        coverage_pct: 85.7,
+        expiring_matched_count: 1,
+        expiring_items_used: ["Setas Shiitake"],
+        score: 100.7,
+      },
+    ],
+  };
+
+  const fefoMap = buildFefoSuggestionMap(fefoData);
+  assert.equal(fefoMap.get("arroz-setas").coverage_pct, 85.7);
+
+  assert.equal(formatLarderFefoStatus(null, { loading: true }).tone, "loading");
+  assert.equal(formatLarderFefoStatus({ larder_online: false, degraded: true }).tone, "degraded");
+  assert.equal(formatLarderFefoStatus({ larder_online: true, degraded: false, suggestions: [] }).tone, "empty");
+  const onlineStatus = formatLarderFefoStatus(fefoData);
+  assert.equal(onlineStatus.tone, "online");
+  assert.ok(onlineStatus.text.includes("1 recetas >= 80% con lote <48h"));
+
+  const fefoHtml = filtersMod.renderPantryFefoControlHtml({ active: true, fefoData });
+  assert.ok(fefoHtml.includes('data-action="toggle-larder-fefo"'));
+  assert.ok(fefoHtml.includes("Despensa FEFO (&lt;48h)"));
+  assert.equal(fefoHtml.includes("<script>"), false);
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(fefoHtml), false);
+
+  const rowHtml = renderRecipeListRowHtml(
+    {
+      id: "arroz-setas",
+      title: "Arroz de Setas",
+      difficulty: 3,
+      rating: 4.8,
+      timings: { prep_minutes: 15, cook_minutes: 20 },
+      utensils: [],
+    },
+    "arroz-setas",
+    [],
+    fefoMap.get("arroz-setas")
+  );
+  assert.ok(rowHtml.includes("FEFO 86%"));
+  assert.ok(rowHtml.includes("&lt;48h: 1"));
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(rowHtml), false);
+
+  const okCook = formatCookResultSummary({
+    event_id: "cook-abcdef123456789",
+    replayed: false,
+    deduct_larder: true,
+    larder_online: true,
+    deductions: [{ status: "consumed" }, { status: "replayed" }],
+  });
+  assert.equal(okCook.tone, "ok");
+  assert.ok(okCook.message.includes("2 descontados"));
+
+  const warnCook = formatCookResultSummary({
+    event_id: "cook-abcdef123456789",
+    replayed: true,
+    deduct_larder: true,
+    larder_online: true,
+    deductions: [{ status: "skipped_insufficient_stock" }],
+  });
+  assert.equal(warnCook.tone, "warn");
+  assert.ok(warnCook.message.includes("idempotente"));
+  assert.ok(warnCook.message.includes("1 sin stock suficiente"));
+
+  const offlineCook = formatCookResultSummary({
+    event_id: "cook-offline001",
+    deduct_larder: true,
+    larder_online: false,
+    deductions: [],
+  });
+  assert.equal(offlineCook.tone, "warn");
+  assert.ok(offlineCook.message.includes("offline"));
+
+  const noDeductCook = formatCookResultSummary({
+    event_id: "cook-local001",
+    deduct_larder: false,
+    larder_online: false,
+    deductions: [],
+  });
+  assert.equal(noDeductCook.tone, "ok");
+
+  const detailSrc = fs.readFileSync(path.join(STATIC_DIR, "js", "recipe-detail.js"), "utf8");
+  assert.ok(detailSrc.includes('data-action="cook-recipe"'));
+  assert.ok(detailSrc.includes("Marcar Cocinada"));
 });

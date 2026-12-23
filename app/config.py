@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./mise_en_place.db"
     vinum_pulse_base_url: str = "http://127.0.0.1:8000"
+    larder_ledger_base_url: str = "http://127.0.0.1:8002"
+    larder_timeout_seconds: float = Field(default=3.0, gt=0.0, le=30.0)
     max_upload_bytes: int = 5 * 1024 * 1024
     max_bundle_upload_bytes: int = 10 * 1024 * 1024
     max_request_body_bytes: int = 8 * 1024 * 1024

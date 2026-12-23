@@ -13,6 +13,7 @@ import {
   computeScaleFactorFromBaseWeight,
   computeScaleFactorFromServings,
   extractSlugFromPath,
+  formatCookResultSummary,
   state,
 } from "./state.js";
 import * as timers from "./timers.js";
@@ -167,6 +168,51 @@ async function toggleRecipeTested(recipeId, nextTested) {
     recipeDetail.renderRecipeDetail(updated);
     loadWineSuggestion(updated.id);
   }
+}
+
+async function markActiveRecipeCooked(recipeId) {
+  const recipe = state.allRecipes.find((r) => r.id === recipeId);
+  if (!recipe) return;
+  const scaledServings = Math.max(0.1, Number(recipe.servings || 1) * Number(state.currentScaleFactor || 1));
+  const idempotencyKey = `ui-cook-${recipeId}-${Date.now()}`;
+  const res = await api.markRecipeCooked(recipeId, {
+    servings: Math.round(scaledServings * 100) / 100,
+    deductLarder: true,
+    idempotencyKey,
+  });
+  if (!res.ok) {
+    state.cookStatusBanner = {
+      recipeId,
+      tone: "warn",
+      message: "No se pudo registrar la cocción de la receta.",
+    };
+    rerenderActiveRecipe();
+    return;
+  }
+  const data = await res.json();
+  const summary = formatCookResultSummary(data);
+  state.cookStatusBanner = {
+    recipeId,
+    tone: summary.tone,
+    message: summary.message,
+  };
+  if (state.larderFefoActive) {
+    await filters.refreshLarderFefoSuggestions();
+    await filters.applyFilters();
+  }
+  rerenderActiveRecipe();
+}
+
+async function toggleLarderFefoFilter() {
+  state.larderFefoActive = !state.larderFefoActive;
+  if (state.larderFefoActive) {
+    await filters.refreshLarderFefoSuggestions();
+  } else {
+    state.larderFefoLoading = false;
+    state.larderFefoData = null;
+    filters.renderPantryQuickBar();
+  }
+  await filters.applyFilters();
 }
 
 async function quickToggleUtensilOwned(utensilId) {
@@ -389,6 +435,9 @@ async function handleClickAction(el) {
     case "toggle-pantry-chip":
       await togglePantryTerm(el.dataset.term || "");
       break;
+    case "toggle-larder-fefo":
+      await toggleLarderFefoFilter();
+      break;
     case "clear-pantry-chips":
       await clearPantrySelection();
       break;
@@ -468,6 +517,9 @@ async function handleClickAction(el) {
         el.dataset.recipeId || "",
         el.dataset.tested === "true"
       );
+      break;
+    case "cook-recipe":
+      await markActiveRecipeCooked(el.dataset.recipeId || "");
       break;
     case "reset-filters":
       await filters.resetAllFilters();

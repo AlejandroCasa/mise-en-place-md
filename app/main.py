@@ -7,8 +7,10 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Any
+from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+import httpx
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -34,23 +36,30 @@ from app.bundle import (
 from app.capture import parse_quick_capture_text
 from app.costing import build_recipe_cost_summary
 from app.database import SessionLocal, engine, settings
+from app.db_models import OutboxEventRecord
 from app.jsonld import render_recipe_jsonld
+from app.larder_bridge import deduct_cooked_ingredients_from_larder, get_live_fefo_suggestions
 from app.metrics import metrics_registry
 from app.models import (
     AIQuotaStatusResponse,
     BundleImportResponse,
     CellarBottleRecipesResponse,
     CellarBottleSummary,
+    CookedIngredientItem,
     DishRecipeLinkRequest,
     DishRecipeLinkResponse,
     ImproveTextRequest,
     ImproveTextResponse,
+    LarderDeductionResult,
+    LarderFefoSuggestionsResponse,
     MenuPlanRequest,
     MenuPlanResponse,
     PairingLinkListItem,
     PairingSyncResponse,
     QuickCaptureRequest,
     Recipe,
+    RecipeCookRequest,
+    RecipeCookResponse,
     RecipeCostSummary,
     RecipeTestedUpdate,
     RecipeWineSuggestion,
@@ -58,6 +67,7 @@ from app.models import (
     WineSuggestionPreviewRequest,
 )
 from app.observability import RequestContextMiddleware
+from app.planner import explode_recipe_scaled_ingredients
 from app.repository import RecipeRepository, RecipeSortBy, SubrecipeCycleError, safe_media_filename
 from app.security import SecurityPerimeterMiddleware, TokenBucketRateLimiter
 from app.seed import seed_initial_data
@@ -95,6 +105,7 @@ app = FastAPI(
     version=__version__,
     lifespan=lifespan,
 )
+app.state.larder_transport = None
 
 ai_rate_limiter = TokenBucketRateLimiter(
     capacity=settings.ai_rate_limit_capacity,
@@ -582,12 +593,208 @@ async def api_upload_image(file: UploadFile = File(...)) -> dict[str, Any]:  # n
     }
 
 
+def _get_larder_transport(request: Request) -> httpx.BaseTransport | None:
+    """Resolve optional injected httpx transport for offline Larder-Ledger tests."""
+    transport: httpx.BaseTransport | None = getattr(request.app.state, "larder_transport", None)
+    return transport
+
+
+def _build_replay_cook_response(record: OutboxEventRecord) -> RecipeCookResponse:
+    """Reconstruct an idempotent RecipeCookResponse from a stored outbox event."""
+    payload = record.payload or {}
+    raw_items = payload.get("ingredients_consumed")
+    raw_deductions = payload.get("deductions")
+    items = (
+        [CookedIngredientItem.model_validate(item) for item in raw_items]
+        if isinstance(raw_items, list)
+        else []
+    )
+    deductions = (
+        [LarderDeductionResult.model_validate(row) for row in raw_deductions]
+        if isinstance(raw_deductions, list)
+        else []
+    )
+    return RecipeCookResponse(
+        replayed=True,
+        event_id=record.event_id,
+        event_type=record.event_type,
+        recipe_id=record.aggregate_id,
+        recipe_title=str(payload.get("recipe_title") or record.aggregate_id),
+        servings=float(payload.get("servings") or 1.0),
+        scale_factor=float(payload.get("scale_factor") or 1.0),
+        deduct_larder=bool(payload.get("deduct_larder", True)),
+        larder_online=bool(payload.get("larder_online", False)),
+        published=record.published_at is not None,
+        ingredients_consumed=items,
+        deductions=deductions,
+        created_at=record.created_at.isoformat(),
+    )
+
+
+@app.get("/api/larder/fefo-suggestions", response_model=LarderFefoSuggestionsResponse)
+def api_larder_fefo_suggestions(
+    request: Request,
+    min_coverage_pct: float = Query(
+        default=80.0,
+        ge=1.0,
+        le=100.0,
+        description="Minimum ingredient coverage percentage required from Larder-Ledger stock",
+    ),
+    expiry_hours: int = Query(
+        default=48,
+        ge=1,
+        le=720,
+        description="FEFO expiry horizon in hours for critical lots",
+    ),
+    require_expiring: bool = Query(
+        default=True,
+        description="Require at least one expiring FEFO lot inside expiry_hours",
+    ),
+    limit: int = Query(default=20, ge=1, le=100),
+) -> LarderFefoSuggestionsResponse:
+    """Rank recipes matching active Larder-Ledger stock and expiring FEFO lots."""
+    recipes = repository.list_recipes(is_subrecipe=False, limit=500)
+    return get_live_fefo_suggestions(
+        recipes,
+        larder_base_url=settings.larder_ledger_base_url,
+        min_coverage_pct=min_coverage_pct,
+        expiry_hours=expiry_hours,
+        require_expiring=require_expiring,
+        limit=limit,
+        timeout_seconds=settings.larder_timeout_seconds,
+        transport=_get_larder_transport(request),
+    )
+
+
+def _resolve_cook_idempotency(
+    recipe_id: str,
+    raw_key: str | None,
+) -> tuple[str | None, RecipeCookResponse | None]:
+    """Normalize idempotency key and return an existing replay response when found."""
+    idem_key = raw_key.strip() if raw_key else ""
+    if not idem_key:
+        return None, None
+    existing = repository.get_outbox_event_by_key(idem_key)
+    if existing is None:
+        return idem_key, None
+    if existing.aggregate_id != recipe_id:
+        raise HTTPException(
+            status_code=409,
+            detail="idempotency_key already bound to a different recipe",
+        )
+    return idem_key, _build_replay_cook_response(existing)
+
+
+def _apply_cook_deductions(
+    *,
+    event_id: str,
+    recipe: Recipe,
+    effective_servings: float,
+    exploded: list[CookedIngredientItem],
+    deduct_larder: bool,
+    transport: httpx.BaseTransport | None,
+) -> tuple[bool, list[LarderDeductionResult], bool]:
+    """Optionally deduct cooked ingredients from Larder-Ledger and update outbox event."""
+    if not deduct_larder:
+        return False, [], False
+    larder_online, deductions, all_clean = deduct_cooked_ingredients_from_larder(
+        event_id=event_id,
+        recipe_title=recipe.title,
+        servings=effective_servings,
+        yield_unit=recipe.yield_unit,
+        ingredients=exploded,
+        larder_base_url=settings.larder_ledger_base_url,
+        timeout_seconds=settings.larder_timeout_seconds,
+        transport=transport,
+    )
+    repository.update_outbox_event_result(
+        event_id,
+        payload_updates={
+            "larder_online": larder_online,
+            "deductions": [row.model_dump() for row in deductions],
+        },
+        mark_published=all_clean,
+    )
+    return larder_online, deductions, all_clean
+
+
+@app.post(
+    "/api/recipes/{recipe_id}/cook",
+    response_model=RecipeCookResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def api_cook_recipe(
+    recipe_id: str,
+    payload: RecipeCookRequest,
+    request: Request,
+    response: Response,
+) -> RecipeCookResponse:
+    """Persist an idempotent culinary.recipe_cooked outbox event and deduct Larder stock."""
+    recipe = repository.get_recipe(recipe_id)
+    if recipe is None:
+        raise HTTPException(status_code=404, detail="Receta no encontrada")
+
+    idem_key, replay = _resolve_cook_idempotency(recipe.id, payload.idempotency_key)
+    if replay is not None:
+        response.status_code = status.HTTP_200_OK
+        return replay
+
+    base_servings = float(recipe.servings) if recipe.servings > 0 else 1.0
+    effective_servings = float(payload.servings or base_servings)
+    scale_factor = round(effective_servings / base_servings, 4)
+    exploded = explode_recipe_scaled_ingredients(repository, recipe, scale_factor)
+    event_id = f"cook-{uuid4().hex}"
+    record = repository.create_outbox_event(
+        event_id=event_id,
+        event_type="culinary.recipe_cooked",
+        aggregate_id=recipe.id,
+        idempotency_key=idem_key,
+        payload={
+            "recipe_id": recipe.id,
+            "recipe_title": recipe.title,
+            "servings": effective_servings,
+            "yield_unit": recipe.yield_unit,
+            "scale_factor": scale_factor,
+            "deduct_larder": payload.deduct_larder,
+            "notes": payload.notes,
+            "ingredients_consumed": [item.model_dump() for item in exploded],
+            "larder_online": False,
+            "deductions": [],
+        },
+    )
+    larder_online, deductions, mark_published = _apply_cook_deductions(
+        event_id=event_id,
+        recipe=recipe,
+        effective_servings=effective_servings,
+        exploded=exploded,
+        deduct_larder=payload.deduct_larder,
+        transport=_get_larder_transport(request),
+    )
+    metrics_registry.record_recipe_mutation("cook")
+    return RecipeCookResponse(
+        replayed=False,
+        event_id=event_id,
+        event_type="culinary.recipe_cooked",
+        recipe_id=recipe.id,
+        recipe_title=recipe.title,
+        servings=effective_servings,
+        scale_factor=scale_factor,
+        deduct_larder=payload.deduct_larder,
+        larder_online=larder_online,
+        published=mark_published,
+        ingredients_consumed=exploded,
+        deductions=deductions,
+        created_at=record.created_at.isoformat(),
+    )
+
+
 @app.get("/api/info")
 def api_info() -> dict[str, str]:
     """Return runtime storage and cross-app integration diagnostics."""
     return {
         "database_backend": engine.dialect.name,
         "vinum_pulse_base_url": settings.vinum_pulse_base_url,
+        "larder_ledger_base_url": settings.larder_ledger_base_url,
         "recipes_dir": str(RECIPES_DIR),
         "utensils_file": str(BASE_DIR / "data" / "utensils.yaml"),
         "media_dir": str(MEDIA_DIR),

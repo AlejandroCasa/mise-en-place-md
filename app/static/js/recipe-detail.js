@@ -412,6 +412,15 @@ export function renderRecipeDetail(recipe) {
           <div class="sheet-actions no-print">
             <button
               type="button"
+              data-action="cook-recipe"
+              data-recipe-id="${escapeHtml(recipe.id)}"
+              class="btn btn-secondary btn-sm"
+              title="Registrar evento culinary.recipe_cooked y descontar ingredientes en Larder-Ledger"
+            >
+              ${ICONS.play} <span>Marcar Cocinada</span>
+            </button>
+            <button
+              type="button"
               data-action="toggle-tested"
               data-recipe-id="${escapeHtml(recipe.id)}"
               data-tested="${recipe.tested ? "false" : "true"}"
@@ -440,6 +449,12 @@ export function renderRecipeDetail(recipe) {
             </button>
           </div>
         </div>
+
+        ${
+          state.cookStatusBanner && state.cookStatusBanner.recipeId === recipe.id
+            ? `<div class="cook-status-banner is-${escapeHtml(state.cookStatusBanner.tone || "ok")} no-print" role="status">${escapeHtml(state.cookStatusBanner.message || "")}</div>`
+            : ""
+        }
 
         <div class="sheet-hero-grid ${recipe.cover_photo ? "has-photo" : ""}">
           <div>

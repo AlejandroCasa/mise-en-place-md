@@ -7,9 +7,11 @@ import { EU_14_ALLERGENS } from "./allergens.js";
 import { CANONICAL_TECHNIQUES } from "./constants.js";
 import { renderRecipeList } from "./recipe-list.js";
 import {
+  buildFefoSuggestionMap,
   escapeHtml,
   extractTopPantryTerms,
   filterAndSortRecipes,
+  formatLarderFefoStatus,
   sortCategoriesCanonical,
   state,
 } from "./state.js";
@@ -17,32 +19,103 @@ import {
 let activeFilterController = null;
 let filterDebounceTimer = null;
 
+export function renderPantryFefoControlHtml({
+  active = false,
+  loading = false,
+  fefoData = null,
+} = {}) {
+  const status = formatLarderFefoStatus(fefoData, { loading });
+  const statusHtml =
+    active && status.text
+      ? `<div class="pantry-fefo-status is-${escapeHtml(status.tone)}" role="status">${escapeHtml(status.text)}</div>`
+      : "";
+  const expiringBadges =
+    active && fefoData && fefoData.larder_online && Array.isArray(fefoData.expiring_item_slugs) && fefoData.expiring_item_slugs.length > 0
+      ? `<div class="pantry-fefo-expiring">${fefoData.expiring_item_slugs
+          .slice(0, 6)
+          .map((slug) => `<span class="meta-pill meta-pill-alert">&lt;48h: ${escapeHtml(slug)}</span>`)
+          .join("")}</div>`
+      : "";
+  return `
+    <div class="pantry-fefo-row">
+      <button
+        type="button"
+        data-action="toggle-larder-fefo"
+        class="pantry-fefo-btn ${active ? "is-active" : ""}"
+        aria-pressed="${active ? "true" : "false"}"
+        title="Filtrar recetas con >= 80% de stock en Larder-Ledger y al menos un lote <48h"
+      >
+        Despensa FEFO (&lt;48h)
+      </button>
+    </div>
+    ${statusHtml}
+    ${expiringBadges}
+  `;
+}
+
 export function renderPantryQuickBar() {
   const bar = document.getElementById("pantry-quick-bar");
   if (!bar) return;
   const terms = extractTopPantryTerms(state.allRecipes, 8);
-  if (terms.length === 0) {
-    bar.innerHTML = "";
-    return;
-  }
+  const fefoHtml = renderPantryFefoControlHtml({
+    active: state.larderFefoActive,
+    loading: state.larderFefoLoading,
+    fefoData: state.larderFefoData,
+  });
   bar.innerHTML = `
     <div class="pantry-bar-head">
       <span>¿Qué cocino hoy?</span>
       ${
         state.pantrySelection.size > 0
           ? `<button type="button" data-action="clear-pantry-chips" class="pantry-clear-btn">Limpiar (${state.pantrySelection.size})</button>`
-          : `<span style="color:var(--ink-muted);">Pulsa ingredientes</span>`
+          : `<span style="color:var(--ink-muted);">Local o FEFO</span>`
       }
     </div>
-    <div class="pantry-chips">
-      ${terms
-        .map((term) => {
-          const active = state.pantrySelection.has(term);
-          return `<button type="button" data-action="toggle-pantry-chip" data-term="${escapeHtml(term)}" class="pantry-chip ${active ? "is-active" : ""}">${escapeHtml(term)}</button>`;
-        })
-        .join("")}
-    </div>
+    ${fefoHtml}
+    ${
+      terms.length > 0
+        ? `<div class="pantry-chips">
+            ${terms
+              .map((term) => {
+                const active = state.pantrySelection.has(term);
+                return `<button type="button" data-action="toggle-pantry-chip" data-term="${escapeHtml(term)}" class="pantry-chip ${active ? "is-active" : ""}">${escapeHtml(term)}</button>`;
+              })
+              .join("")}
+          </div>`
+        : ""
+    }
   `;
+}
+
+export async function refreshLarderFefoSuggestions() {
+  state.larderFefoLoading = true;
+  renderPantryQuickBar();
+  try {
+    const res = await api.fetchLarderFefoSuggestions({
+      minCoveragePct: 80,
+      expiryHours: 48,
+      requireExpiring: true,
+      limit: 20,
+    });
+    if (res.ok) {
+      state.larderFefoData = await res.json();
+    } else {
+      state.larderFefoData = {
+        larder_online: false,
+        degraded: true,
+        suggestions: [],
+      };
+    }
+  } catch {
+    state.larderFefoData = {
+      larder_online: false,
+      degraded: true,
+      suggestions: [],
+    };
+  } finally {
+    state.larderFefoLoading = false;
+  }
+  renderPantryQuickBar();
 }
 
 export function populateFilterDropdowns() {
@@ -154,7 +227,8 @@ export async function applyFilters() {
       filters.category ||
       filters.subType !== "all" ||
       filters.utensilId ||
-      filters.technique
+      filters.technique ||
+      state.larderFefoActive
   );
 
   const clearBtn = document.getElementById("search-clear-btn");
@@ -195,6 +269,13 @@ export async function applyFilters() {
     }
   }
 
+  if (state.larderFefoActive && state.larderFefoData && state.larderFefoData.larder_online) {
+    const fefoMap = buildFefoSuggestionMap(state.larderFefoData);
+    state.filteredRecipes = state.filteredRecipes
+      .filter((r) => fefoMap.has(r.id))
+      .sort((a, b) => (fefoMap.get(b.id)?.score || 0) - (fefoMap.get(a.id)?.score || 0));
+  }
+
   updateRecipeCountLabel();
   renderRecipeList();
 }
@@ -229,5 +310,9 @@ export async function resetAllFilters() {
   if (cookableEl) cookableEl.checked = false;
   const testedEl = document.getElementById("filter-tested-only");
   if (testedEl) testedEl.checked = false;
+  state.larderFefoActive = false;
+  state.larderFefoLoading = false;
+  state.larderFefoData = null;
+  renderPantryQuickBar();
   await applyFilters();
 }

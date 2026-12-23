@@ -159,3 +159,39 @@ export async function fetchPairingLinks() {
 export async function syncPairingLinks() {
   return fetch("/api/pairing/sync", { method: "POST" });
 }
+
+export async function fetchLarderFefoSuggestions({
+  minCoveragePct = 80,
+  expiryHours = 48,
+  requireExpiring = true,
+  limit = 20,
+} = {}) {
+  const params = new URLSearchParams({
+    min_coverage_pct: String(minCoveragePct),
+    expiry_hours: String(expiryHours),
+    require_expiring: requireExpiring ? "true" : "false",
+    limit: String(limit),
+  });
+  return fetch(`/api/larder/fefo-suggestions?${params.toString()}`);
+}
+
+export async function markRecipeCooked(
+  recipeId,
+  { servings = null, deductLarder = true, idempotencyKey = null, notes = "" } = {}
+) {
+  const payload = {
+    deduct_larder: Boolean(deductLarder),
+    notes: String(notes || ""),
+  };
+  if (servings !== null && servings !== undefined && Number(servings) > 0) {
+    payload.servings = Number(servings);
+  }
+  if (idempotencyKey) {
+    payload.idempotency_key = String(idempotencyKey);
+  }
+  return fetch(`/api/recipes/${encodeURIComponent(recipeId)}/cook`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}

@@ -97,6 +97,17 @@ CREATE TABLE IF NOT EXISTS culinary.ai_daily_quota (
     updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS culinary.outbox_events (
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id        text NOT NULL UNIQUE,
+    event_type      text NOT NULL,
+    aggregate_id    text NOT NULL,
+    idempotency_key text UNIQUE,
+    payload         jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    published_at    timestamptz
+);
+
 -- =============================================================================
 -- 2. ENOLOGY SCHEMA (Owned by Vinum Pulse)
 -- =============================================================================
@@ -198,6 +209,11 @@ CREATE INDEX IF NOT EXISTS ix_recipe_subrecipes_child_id   ON culinary.recipe_su
 CREATE INDEX IF NOT EXISTS ix_recipe_utensils_utensil_id   ON culinary.recipe_utensils (utensil_id);
 CREATE INDEX IF NOT EXISTS ix_recipes_search_tsv           ON culinary.recipes USING gin (search_tsv);
 CREATE INDEX IF NOT EXISTS ix_recipes_tags                 ON culinary.recipes USING gin (tags);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_event_type     ON culinary.outbox_events (event_type);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_aggregate_id   ON culinary.outbox_events (aggregate_id);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_pending
+    ON culinary.outbox_events (created_at)
+    WHERE published_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS ix_wines_type_price             ON enology.wines (wine_type, price_eur);
 CREATE INDEX IF NOT EXISTS ix_wines_country_type_price     ON enology.wines (country, wine_type, price_eur);

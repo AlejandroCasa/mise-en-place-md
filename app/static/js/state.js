@@ -38,6 +38,10 @@ export const state = {
   iterationCompareA: 0,
   iterationCompareB: 1,
   aiQuota: null,
+  larderFefoActive: false,
+  larderFefoLoading: false,
+  larderFefoData: null,
+  cookStatusBanner: null,
 };
 
 export function extractSlugFromPath(pathname) {
@@ -413,4 +417,74 @@ export function formatAIQuotaSummary(quota) {
     statusClass = "is-low";
   }
   return { badgeText, tooltipText, statusClass };
+}
+
+export function buildFefoSuggestionMap(fefoData) {
+  const map = new Map();
+  const list = fefoData && Array.isArray(fefoData.suggestions) ? fefoData.suggestions : [];
+  for (const item of list) {
+    if (item && item.recipe_id) {
+      map.set(item.recipe_id, item);
+    }
+  }
+  return map;
+}
+
+export function formatLarderFefoStatus(fefoData, { loading = false } = {}) {
+  if (loading) {
+    return { text: "Consultando Larder-Ledger...", tone: "loading" };
+  }
+  if (!fefoData) {
+    return { text: "", tone: "idle" };
+  }
+  if (!fefoData.larder_online || fefoData.degraded) {
+    return {
+      text: "Larder-Ledger sin conexión (modo despensa local)",
+      tone: "degraded",
+    };
+  }
+  const matches = Array.isArray(fefoData.suggestions) ? fefoData.suggestions : [];
+  const minCov = Number(fefoData.min_coverage_pct) || 80;
+  const hours = Number(fefoData.expiry_hours) || 48;
+  if (matches.length === 0) {
+    return {
+      text: `Sin recetas >= ${minCov}% con lote <${hours}h`,
+      tone: "empty",
+    };
+  }
+  return {
+    text: `${matches.length} recetas >= ${minCov}% con lote <${hours}h`,
+    tone: "online",
+  };
+}
+
+export function formatCookResultSummary(result) {
+  if (!result || typeof result !== "object") {
+    return { message: "Cocinado registrado.", tone: "ok" };
+  }
+  const deductions = Array.isArray(result.deductions) ? result.deductions : [];
+  const consumed = deductions.filter((d) => d.status === "consumed" || d.status === "replayed").length;
+  const insufficient = deductions.filter((d) => d.status === "skipped_insufficient_stock").length;
+  const shortId = String(result.event_id || "").slice(0, 14);
+  const replayTag = result.replayed ? " (idempotente)" : "";
+  if (!result.deduct_larder) {
+    return {
+      message: `Registrada${replayTag} · evento ${shortId} · sin descuento en Larder-Ledger`,
+      tone: "ok",
+    };
+  }
+  if (!result.larder_online) {
+    return {
+      message: `Registrada${replayTag} · evento ${shortId} · Larder-Ledger offline (pendiente)`,
+      tone: "warn",
+    };
+  }
+  const parts = [`Registrada${replayTag}`, `evento ${shortId}`, `${consumed} descontados`];
+  if (insufficient > 0) {
+    parts.push(`${insufficient} sin stock suficiente`);
+  }
+  return {
+    message: parts.join(" · "),
+    tone: insufficient > 0 ? "warn" : "ok",
+  };
 }

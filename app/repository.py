@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 from app.allergens import enrich_recipe_allergens, parse_exclude_allergens
 from app.database import Base
 from app.db_models import (
+    OutboxEventRecord,
     RecipeRecord,
     RecipeSubrecipeRecord,
     RecipeUtensilRecord,
@@ -39,6 +40,11 @@ from app.repo.mutations import (
     seed_default_affinities,
     seed_utensils_and_recipes,
     upsert_utensil_in_session,
+)
+from app.repo.outbox import (
+    find_outbox_event_by_key,
+    insert_outbox_event,
+    mark_outbox_event_result,
 )
 from app.repo.pairing import (
     DEFAULT_AFFINITY_RULES,
@@ -101,6 +107,19 @@ def _ensure_postgres_schema_columns(db_engine: Engine) -> None:
                     "updated_at timestamptz NOT NULL DEFAULT now())"
                 )
             )
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS culinary.outbox_events ("
+                    "id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, "
+                    "event_id text NOT NULL UNIQUE, "
+                    "event_type text NOT NULL, "
+                    "aggregate_id text NOT NULL, "
+                    "idempotency_key text UNIQUE, "
+                    "payload jsonb NOT NULL DEFAULT '{}'::jsonb, "
+                    "created_at timestamptz NOT NULL DEFAULT now(), "
+                    "published_at timestamptz)"
+                )
+            )
         if insp.has_table("recipe_ingredients", schema="culinary"):
             conn.execute(
                 text(
@@ -154,6 +173,21 @@ def _ensure_schema_columns(db_engine: Engine) -> None:
                     "usage_date DATE PRIMARY KEY, "
                     "request_count INTEGER NOT NULL DEFAULT 0, "
                     "updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+                )
+            )
+    if not inspect(db_engine).has_table("outbox_events"):
+        with db_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS outbox_events ("
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                    "event_id TEXT NOT NULL UNIQUE, "
+                    "event_type TEXT NOT NULL, "
+                    "aggregate_id TEXT NOT NULL, "
+                    "idempotency_key TEXT UNIQUE, "
+                    "payload JSON NOT NULL DEFAULT '{}', "
+                    "created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                    "published_at DATETIME)"
                 )
             )
 
@@ -472,3 +506,48 @@ class RecipeRepository:
         """Build a multi-course dinner service plan with DAG explosion & decanting timeline."""
         with self._session_factory() as session:
             return build_multi_course_plan(session, self, payload, vinum_base_url)
+
+    def get_outbox_event_by_key(self, idempotency_key: str) -> OutboxEventRecord | None:
+        """Fetch an outbox event row by idempotency key."""
+        with self._session_factory() as session:
+            return find_outbox_event_by_key(session, idempotency_key)
+
+    def create_outbox_event(
+        self,
+        *,
+        event_id: str,
+        event_type: str,
+        aggregate_id: str,
+        idempotency_key: str | None,
+        payload: dict[str, Any],
+    ) -> OutboxEventRecord:
+        """Persist a new culinary outbox event atomically."""
+        with self._session_factory() as session:
+            record = insert_outbox_event(
+                session,
+                event_id=event_id,
+                event_type=event_type,
+                aggregate_id=aggregate_id,
+                idempotency_key=idempotency_key,
+                payload=payload,
+            )
+            session.commit()
+            return record
+
+    def update_outbox_event_result(
+        self,
+        event_id: str,
+        *,
+        payload_updates: dict[str, Any],
+        mark_published: bool,
+    ) -> OutboxEventRecord | None:
+        """Update outbox event payload with downstream delivery outcomes."""
+        with self._session_factory() as session:
+            record = mark_outbox_event_result(
+                session,
+                event_id,
+                payload_updates=payload_updates,
+                mark_published=mark_published,
+            )
+            session.commit()
+            return record

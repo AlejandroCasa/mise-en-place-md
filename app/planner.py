@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.allergens import aggregate_menu_allergens, enrich_recipe_allergens
 from app.costing import compute_ingredient_cost, compute_recipe_food_cost
 from app.models import (
+    CookedIngredientItem,
     MenuCourseSummary,
     MenuPlanRequest,
     MenuPlanResponse,
@@ -341,6 +342,47 @@ def _plan_single_course(
         allergens=resolved_recipe.allergens,
     )
     return summary, (course_food_cost if priced > 0 else None), wine, resolved_recipe
+
+
+def explode_recipe_scaled_ingredients(
+    repo: PlannerRepository,
+    recipe: Recipe,
+    scale_factor: float,
+) -> list[CookedIngredientItem]:
+    """Explode a recipe and its sub-recipe DAG into scaled normalized ingredients."""
+    buckets: dict[tuple[str, str], _ShoppingBucket] = {}
+    _explode_recipe_dag(
+        repo=repo,
+        recipe=recipe,
+        scale_factor=scale_factor,
+        buckets=buckets,
+        subrecipe_titles=[],
+        timeline_steps=[],
+        service_time="21:00",
+        visited=set(),
+        dag_recipes={},
+        is_root=True,
+    )
+    ordered = sorted(
+        buckets.values(),
+        key=lambda b: (_AISLE_RANK.get(b.aisle, 99), b.name.lower()),
+    )
+    items: list[CookedIngredientItem] = []
+    for bucket in ordered:
+        disp_amt, disp_unit = format_display_qty(bucket.total_amount, bucket.unit)
+        items.append(
+            CookedIngredientItem(
+                name=bucket.name,
+                amount=disp_amt,
+                unit=disp_unit,
+                normalized_amount=(
+                    round(bucket.total_amount, 3) if bucket.total_amount is not None else None
+                ),
+                normalized_unit=bucket.unit,
+                sources=sorted(bucket.sources),
+            )
+        )
+    return items
 
 
 def build_multi_course_plan(

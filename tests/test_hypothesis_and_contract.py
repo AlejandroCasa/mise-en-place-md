@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from decimal import Decimal
 from typing import Any
 
+import httpx
 import pytest
 import schemathesis
 from fastapi.testclient import TestClient
@@ -327,6 +328,10 @@ def test_openapi_schemathesis_contract_and_schema_conformance(
         ),
     )
     monkeypatch.setattr(app_config.settings, "ai_api_key", "")
+    prev_larder_transport = getattr(main_module.app.state, "larder_transport", None)
+    main_module.app.state.larder_transport = httpx.MockTransport(
+        lambda _req: httpx.Response(503, json={"detail": "offline"})
+    )
     monkeypatch.setattr(main_module.ai_rate_limiter, "capacity", 10_000)
     monkeypatch.setattr(main_module.upload_rate_limiter, "capacity", 10_000)
 
@@ -344,6 +349,7 @@ def test_openapi_schemathesis_contract_and_schema_conformance(
         ("GET", "/api/pairing/links"),
         ("GET", "/api/cellar/bottles"),
         ("GET", "/api/export/bundle"),
+        ("GET", "/api/larder/fefo-suggestions"),
         ("POST", "/api/pairing/sync"),
         ("POST", "/api/wine-suggestion/preview"),
     }
@@ -445,5 +451,6 @@ def test_openapi_schemathesis_contract_and_schema_conformance(
 
         assert checked_ops >= 15
 
+    main_module.app.state.larder_transport = prev_larder_transport
     metrics_registry.reset()
     test_engine.dispose()

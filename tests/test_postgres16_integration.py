@@ -1,4 +1,4 @@
-"""Live PostgreSQL 16 integration smoke suite (Alembic 0001..0005, Spanish FTS, pairing FK, and DB quota).
+"""Live PostgreSQL 16 integration smoke suite (Alembic 0001..0006, Spanish FTS, pairing FK, outbox, and DB quota).
 
 Skipped cleanly during unit/SQLite runs unless MISE_TEST_PG_DSN is provided.
 Executed in full via ``make test-pg`` against ``postgres:16-alpine``.
@@ -85,7 +85,7 @@ def test_pg16_alembic_full_chain_roundtrip_and_enology_coexistence(pg_engine: En
     cfg = Config("alembic.ini")
     cfg.set_main_option("sqlalchemy.url", full_dsn)
     script_dir = ScriptDirectory.from_config(cfg)
-    assert script_dir.get_heads() == ["0005_ai_daily_quota"]
+    assert script_dir.get_heads() == ["0006_recipe_cooked_outbox"]
 
     # 1. Clean PostgreSQL 16 database: upgrade head -> stepwise downgrade -> upgrade head
     command.upgrade(cfg, "head")
@@ -97,6 +97,7 @@ def test_pg16_alembic_full_chain_roundtrip_and_enology_coexistence(pg_engine: En
         "utensils",
         "recipe_utensils",
         "ai_daily_quota",
+        "outbox_events",
     } <= set(insp.get_table_names(schema="culinary"))
     assert {"dish_recipe_links", "recipe_sensory_profiles", "tag_wine_affinity"} <= set(
         insp.get_table_names(schema="pairing")
@@ -119,6 +120,7 @@ def test_pg16_alembic_full_chain_roundtrip_and_enology_coexistence(pg_engine: En
         assert {"ix_recipes_search_tsv", "ix_recipes_tags"} <= gin_indexes
 
     for rev in (
+        "0005_ai_daily_quota",
         "0004_recipe_allergen_overrides",
         "0003_recipe_tested",
         "0002_ingredient_unit_cost",
@@ -132,7 +134,9 @@ def test_pg16_alembic_full_chain_roundtrip_and_enology_coexistence(pg_engine: En
     assert insp_base.get_table_names(schema="pairing") == []
 
     command.upgrade(cfg, "head")
-    assert "ai_daily_quota" in set(inspect(pg_engine).get_table_names(schema="culinary"))
+    assert {"ai_daily_quota", "outbox_events"} <= set(
+        inspect(pg_engine).get_table_names(schema="culinary")
+    )
 
     # 2. Coexistence with db/init/01_gastronomy_schema.sql (enology schema active)
     _reset_pg_schemas(pg_engine)

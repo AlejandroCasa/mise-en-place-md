@@ -527,3 +527,105 @@ class PairingSyncResponse(BaseModel):
 
     created: int
     total_links: int
+
+
+class LarderIngredientMatch(BaseModel):
+    """Ingredient-level pantry coverage entry matched against Larder-Ledger stock."""
+
+    recipe_ingredient: str
+    matched_item_slug: str | None = None
+    matched_item_name: str | None = None
+    expiring_soon: bool = False
+    status: Literal["covered_expiring", "covered", "missing"]
+
+
+class LarderFefoRecipeSuggestion(BaseModel):
+    """Ranked recipe matching Larder-Ledger stock and expiring FEFO lots."""
+
+    recipe_id: str
+    recipe_title: str
+    category: str
+    total_minutes: int
+    coverage_pct: float
+    matched_count: int
+    total_ingredients: int
+    expiring_matched_count: int
+    expiring_item_slugs: list[str] = Field(default_factory=list)
+    expiring_items_used: list[str] = Field(default_factory=list)
+    missing_ingredients: list[str] = Field(default_factory=list)
+    matched_ingredients: list[LarderIngredientMatch] = Field(default_factory=list)
+    score: float
+
+
+class LarderFefoSuggestionsResponse(BaseModel):
+    """Response for live FEFO (<48h) stock-coverage recipe suggestions."""
+
+    larder_online: bool
+    degraded: bool
+    error: str | None = None
+    min_coverage_pct: float
+    expiry_hours: int
+    require_expiring: bool
+    expiring_item_slugs: list[str] = Field(default_factory=list)
+    available_item_slugs: list[str] = Field(default_factory=list)
+    total_recipes_evaluated: int
+    suggestions: list[LarderFefoRecipeSuggestion] = Field(default_factory=list)
+
+
+class RecipeCookRequest(BaseModel):
+    """Command to log a cooked recipe event and optionally deduct Larder-Ledger stock."""
+
+    servings: float | None = Field(default=None, gt=0, le=500)
+    deduct_larder: bool = True
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=120)
+    notes: str = Field(default="", max_length=500)
+
+
+class CookedIngredientItem(BaseModel):
+    """Exploded and scaled ingredient line persisted inside culinary.recipe_cooked events."""
+
+    name: str
+    amount: float | None = None
+    unit: str
+    normalized_amount: float | None = None
+    normalized_unit: str
+    sources: list[str] = Field(default_factory=list)
+
+
+class LarderDeductionResult(BaseModel):
+    """Outcome for one ingredient consumption command sent to Larder-Ledger."""
+
+    ingredient_name: str
+    item_slug: str | None = None
+    requested_quantity: float | None = None
+    base_unit: str | None = None
+    status: Literal[
+        "consumed",
+        "replayed",
+        "skipped_insufficient_stock",
+        "skipped_unit_mismatch",
+        "skipped_unmatched",
+        "skipped_offline",
+        "error",
+    ]
+    idempotency_key: str | None = None
+    remaining_stock: float | None = None
+    detail: str = ""
+
+
+class RecipeCookResponse(BaseModel):
+    """Result returned by POST /api/recipes/{recipe_id}/cook."""
+
+    replayed: bool = False
+    event_id: str
+    event_type: str = "culinary.recipe_cooked"
+    recipe_id: str
+    recipe_title: str
+    servings: float
+    scale_factor: float
+    deduct_larder: bool
+    larder_online: bool
+    published: bool = False
+    ingredients_consumed: list[CookedIngredientItem] = Field(default_factory=list)
+    deductions: list[LarderDeductionResult] = Field(default_factory=list)
+    created_at: str

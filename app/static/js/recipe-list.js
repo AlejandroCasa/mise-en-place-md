@@ -4,6 +4,7 @@
 
 import { ICONS } from "./constants.js";
 import {
+  buildFefoSuggestionMap,
   checkRecipeEquipmentStatus,
   escapeHtml,
   formatDuration,
@@ -17,11 +18,23 @@ export function handleCategoryToggle(detailsEl, categoryName) {
   else state.openCategories.delete(categoryName);
 }
 
-export function renderRecipeListRowHtml(recipe, activeRecipeId, utensils = state.utensilsCatalog) {
+export function renderRecipeListRowHtml(
+  recipe,
+  activeRecipeId,
+  utensils = state.utensilsCatalog,
+  fefoMatch = null
+) {
   const isSelected = recipe.id === activeRecipeId;
   const eq = checkRecipeEquipmentStatus(recipe, utensils);
   const activeTime =
     (recipe.timings?.prep_minutes || 0) + (recipe.timings?.cook_minutes || 0);
+  const fefoCoverageHtml = fefoMatch
+    ? `<span class="meta-pill meta-pill-fefo" title="Cobertura en Larder-Ledger">FEFO ${Math.round(Number(fefoMatch.coverage_pct) || 0)}%</span>`
+    : "";
+  const fefoExpiringHtml =
+    fefoMatch && Number(fefoMatch.expiring_matched_count) > 0
+      ? `<span class="meta-pill meta-pill-alert" title="Caduca &lt;48h: ${escapeHtml((fefoMatch.expiring_items_used || []).join(", "))}">&lt;48h: ${Number(fefoMatch.expiring_matched_count)}</span>`
+      : "";
 
   return `
     <button
@@ -44,6 +57,8 @@ export function renderRecipeListRowHtml(recipe, activeRecipeId, utensils = state
       <div class="recipe-item-meta">
         <div class="recipe-item-tags">
           ${recipe.tested ? `<span class="meta-pill meta-pill-tested" title="Receta probada por mí">✓ Probada</span>` : ""}
+          ${fefoCoverageHtml}
+          ${fefoExpiringHtml}
           ${recipe.is_subrecipe ? `<span class="meta-pill meta-pill-dark">Base</span>` : ""}
           ${recipe.scaling_mode === "bakers_pct" ? `<span class="meta-pill">% Pan</span>` : ""}
           <span>${formatDuration(activeTime)}</span>
@@ -82,6 +97,10 @@ export function renderRecipeList() {
   }
 
   const orderedCategories = sortCategoriesCanonical(Array.from(grouped.keys()));
+  const fefoMap =
+    state.larderFefoActive && state.larderFefoData?.larder_online
+      ? buildFefoSuggestionMap(state.larderFefoData)
+      : new Map();
 
   if (state.openCategories.size === 0 && orderedCategories.length > 0) {
     const activeRec = state.filteredRecipes.find((r) => r.id === state.activeRecipeId);
@@ -93,7 +112,14 @@ export function renderRecipeList() {
       const items = grouped.get(category) || [];
       const isOpen = state.hasActiveFilters || state.openCategories.has(category);
       const rowsHtml = items
-        .map((r) => renderRecipeListRowHtml(r, state.activeRecipeId, state.utensilsCatalog))
+        .map((r) =>
+          renderRecipeListRowHtml(
+            r,
+            state.activeRecipeId,
+            state.utensilsCatalog,
+            fefoMap.get(r.id) || null
+          )
+        )
         .join("");
 
       return `
