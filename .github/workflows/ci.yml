@@ -79,7 +79,7 @@ jobs:
         run: node --test tests/frontend/frontend.test.mjs
 
   postgres-integration:
-    name: Live PostgreSQL 16 Integration (Alembic 0001..0005, Spanish FTS & Pairing FK)
+    name: Live PostgreSQL 16 Integration (Alembic 0001..0006, Spanish FTS & Pairing FK)
     runs-on: ubuntu-latest
     permissions:
       contents: read

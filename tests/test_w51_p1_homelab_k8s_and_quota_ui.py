@@ -97,8 +97,13 @@ def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
     assert "${POSTGRES_PASSWORD:?" in pg["environment"]["POSTGRES_PASSWORD"]
 
     mise = services["mise-en-place"]
+    assert mise["image"] == "${MISE_IMAGE:-mise-en-place-md:1.0.0}"
     assert "${MISE_PORT:-8001}:8000" in mise["ports"]
     assert "${POSTGRES_PASSWORD:?" in mise["environment"]["MISE_DATABASE_URL"]
+    assert (
+        mise["environment"]["MISE_LARDER_LEDGER_BASE_URL"]
+        == "${MISE_LARDER_LEDGER_BASE_URL:-http://larder-ledger:8002}"
+    )
     for cors_origin in (
         "http://127.0.0.1:8002",
         "http://localhost:8002",
@@ -159,6 +164,8 @@ def test_homelab_compose_caddyfile_env_and_readme_contract() -> None:
         "POSTGRES_USER=",
         "POSTGRES_PASSWORD=change-me-local-dev-only",
         "MISE_PORT=8001",
+        "MISE_IMAGE=mise-en-place-md:1.0.0",
+        "MISE_LARDER_LEDGER_BASE_URL=http://larder-ledger:8002",
         "VINUM_PORT=8000",
         "LARDER_PORT=8002",
         "LARDER_IMAGE=larder-ledger:0.1.0",
@@ -305,7 +312,8 @@ def test_k8s_manifests_opa_rego_parity_and_changelog() -> None:
     assert "allowPrivilegeEscalation: false" in deploy_txt
     assert "- ALL" in deploy_txt
     assert "automountServiceAccountToken: false" in deploy_txt
-    assert "mise-en-place-md:1.0.0-rc1" in deploy_txt
+    assert "mise-en-place-md:1.0.0" in deploy_txt
+    assert "MISE_LARDER_LEDGER_BASE_URL" in deploy_txt
     assert "/healthz" in deploy_txt
     assert "/metrics" in deploy_txt
 
@@ -321,17 +329,18 @@ def test_k8s_manifests_opa_rego_parity_and_changelog() -> None:
     assert "conftest test k8s/ --policy policy/k8s.rego" in makefile_txt
     assert "test /project/k8s --policy /project/policy/k8s.rego" in ci_txt
     assert "openpolicyagent/conftest:" in ci_txt
+    assert "## [1.0.0]" in changelog_txt
     assert "## [1.0.0-rc1]" in changelog_txt
 
 
 def test_version_alignment_and_legacy_scripts_removed() -> None:
-    """Verify v1.0.0rc1 alignment across app/pyproject and removal of legacy launch wrappers."""
-    assert __version__ == "1.0.0rc1"
-    assert main_module.app.version == "1.0.0rc1"
+    """Verify v1.0.0 GA alignment across app/pyproject and removal of legacy launch wrappers."""
+    assert __version__ == "1.0.0"
+    assert main_module.app.version == "1.0.0"
 
     pyproject_data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject_data["project"]["version"] == "1.0.0rc1"
-    assert pyproject_data["tool"]["commitizen"]["version"] == "1.0.0rc1"
+    assert pyproject_data["project"]["version"] == "1.0.0"
+    assert pyproject_data["tool"]["commitizen"]["version"] == "1.0.0"
 
     assert not (REPO_ROOT / "iniciar.bat").exists()
     assert not (REPO_ROOT / "run.py").exists()

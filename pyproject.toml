@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mise-en-place-md"
-version = "1.0.0rc1"
+version = "1.0.0"
 description = "Atelier Culinario — Technical Recipe & Culinary R&D Platform with PostgreSQL persistence and Vinum Pulse wine pairing bridge."
 requires-python = ">=3.12"
 dependencies = [
@@ -70,5 +70,5 @@ skips = ["B101"]
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "1.0.0rc1"
+version = "1.0.0"
 tag_format = "v$version"

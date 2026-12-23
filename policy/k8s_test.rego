@@ -14,7 +14,7 @@ test_hardened_deployment_passes if {
 					"containers": [
 						{
 							"name": "mise-en-place-md",
-							"image": "mise-en-place-md:1.0.0-rc1",
+							"image": "mise-en-place-md:1.0.0",
 							"securityContext": {
 								"readOnlyRootFilesystem": true,
 								"allowPrivilegeEscalation": false,

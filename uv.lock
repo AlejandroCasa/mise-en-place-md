@@ -1202,7 +1202,7 @@ wheels = [
 
 [[package]]
 name = "mise-en-place-md"
-version = "1.0.0rc1"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

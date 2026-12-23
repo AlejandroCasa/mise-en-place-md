@@ -4,7 +4,7 @@ metadata:
   name: mise-en-place-md
   labels:
     app.kubernetes.io/name: mise-en-place-md
-    app.kubernetes.io/version: "1.0.0-rc1"
+    app.kubernetes.io/version: "1.0.0"
     app.kubernetes.io/part-of: mise-en-place-md
 spec:
   replicas: 1
@@ -30,7 +30,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: mise-en-place-md
-          image: mise-en-place-md:1.0.0-rc1
+          image: mise-en-place-md:1.0.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -41,6 +41,8 @@ spec:
               value: "sqlite:////data/mise_en_place.db"
             - name: MISE_VINUM_PULSE_BASE_URL
               value: "http://vinum-pulse"
+            - name: MISE_LARDER_LEDGER_BASE_URL
+              value: "http://larder-ledger:8002"
             - name: MISE_AI_DAILY_LIMIT
               value: "50"
           securityContext:
