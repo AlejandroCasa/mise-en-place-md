@@ -222,6 +222,8 @@ button {
   letter-spacing: -0.02em;
   color: var(--ink-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-divider {
@@ -3442,6 +3444,8 @@ body.kitchen-mode #recipe-costing-slot {
 .import-footer-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
