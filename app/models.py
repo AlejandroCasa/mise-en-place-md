@@ -509,6 +509,62 @@ class BundleImportResponse(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+ImportConflictPolicy = Literal["rename", "overwrite", "skip"]
+ImportFormat = Literal["auto", "markdown", "yaml", "json", "jsonld"]
+
+
+class ImportDiagnostic(BaseModel):
+    """Field-level validation error or non-blocking warning for recipe imports."""
+
+    field: str
+    message: str
+    line: int | None = None
+
+
+class RecipeImportItemRequest(BaseModel):
+    """Single recipe document submitted to the unified import endpoint."""
+
+    content: str = Field(..., min_length=1, max_length=250_000)
+    filename: str = Field(default="", max_length=255)
+    format: ImportFormat = Field(default="auto")
+
+
+class RecipeImportRequest(BaseModel):
+    """Batch unified recipe import request supporting dry-run preview and conflict policy."""
+
+    items: list[RecipeImportItemRequest] = Field(..., min_length=1, max_length=50)
+    dry_run: bool = Field(default=True)
+    on_conflict: ImportConflictPolicy = Field(default="rename")
+
+
+class RecipeImportItemResult(BaseModel):
+    """Per-item validation, conflict resolution, and persistence result."""
+
+    index: int
+    filename: str
+    detected_format: str
+    status: Literal["valid", "imported", "overwritten", "renamed", "skipped", "error"]
+    slug: str = ""
+    resolved_slug: str = ""
+    conflict: bool = False
+    errors: list[ImportDiagnostic] = Field(default_factory=list)
+    warnings: list[ImportDiagnostic] = Field(default_factory=list)
+    recipe: Recipe | None = None
+
+
+class RecipeImportResponse(BaseModel):
+    """Aggregate summary returned by POST /api/recipes/import."""
+
+    dry_run: bool
+    on_conflict: ImportConflictPolicy
+    total: int
+    valid_count: int
+    imported_count: int
+    skipped_count: int
+    error_count: int
+    items: list[RecipeImportItemResult] = Field(default_factory=list)
+
+
 class PairingLinkListItem(BaseModel):
     """Persisted link row joining enology.dishes and culinary.recipes."""
 

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import httpx
@@ -37,6 +37,7 @@ from app.capture import parse_quick_capture_text
 from app.costing import build_recipe_cost_summary
 from app.database import SessionLocal, engine, settings
 from app.db_models import OutboxEventRecord
+from app.importer import build_demo_import_template, import_recipes_payload
 from app.jsonld import render_recipe_jsonld
 from app.larder_bridge import deduct_cooked_ingredients_from_larder, get_live_fefo_suggestions
 from app.metrics import metrics_registry
@@ -61,6 +62,8 @@ from app.models import (
     RecipeCookRequest,
     RecipeCookResponse,
     RecipeCostSummary,
+    RecipeImportRequest,
+    RecipeImportResponse,
     RecipeTestedUpdate,
     RecipeWineSuggestion,
     UtensilCatalogItem,
@@ -233,6 +236,41 @@ def api_list_recipes(
         limit=limit,
         offset=offset,
     )
+
+
+@app.get(
+    "/api/recipes/import/template",
+    responses={
+        200: {
+            "description": "Annotated demo recipe card template in Markdown+YAML or JSON",
+        }
+    },
+)
+def api_get_recipe_import_template(
+    format: Literal["markdown", "json"] = Query(default="markdown"),
+    download: bool = Query(default=False, description="Force attachment download"),
+) -> Response:
+    """Return an annotated, schema-valid demo recipe card for the unified importer."""
+    payload = build_demo_import_template(fmt=format)
+    media_type = (
+        "text/markdown; charset=utf-8"
+        if format == "markdown"
+        else "application/json; charset=utf-8"
+    )
+    headers: dict[str, str] = {}
+    if download:
+        ext = "md" if format == "markdown" else "json"
+        headers["Content-Disposition"] = f'attachment; filename="tarjeta-demo-receta.{ext}"'
+    return Response(content=payload, media_type=media_type, headers=headers)
+
+
+@app.post("/api/recipes/import", response_model=RecipeImportResponse)
+def api_import_recipes(payload: RecipeImportRequest) -> RecipeImportResponse:
+    """Validate, preview (dry-run), or persist recipes from Markdown, YAML, JSON, or JSON-LD."""
+    result = import_recipes_payload(payload, repository)
+    if not payload.dry_run and result.imported_count > 0:
+        metrics_registry.record_recipe_mutation("import")
+    return result
 
 
 @app.get("/api/recipes/{recipe_id}", response_model=Recipe)
