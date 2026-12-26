@@ -141,11 +141,14 @@ def _resolve_linked_dish(
     session: Session,
     recipe_id: int,
 ) -> tuple[str, ResolutionSource, SensoryVector, list[str]] | None:
-    """Resolve wine signal from primary linked Vinum Pulse dish."""
+    """Resolve wine signal from authoritative manual/curated linked Vinum Pulse dish."""
     link_stmt = (
         select(DishRecord)
         .join(DishRecipeLinkRecord, DishRecipeLinkRecord.dish_id == DishRecord.id)
-        .where(DishRecipeLinkRecord.recipe_id == recipe_id)
+        .where(
+            DishRecipeLinkRecord.recipe_id == recipe_id,
+            DishRecipeLinkRecord.match_source.in_(("manual", "curated")),
+        )
         .order_by(
             DishRecipeLinkRecord.is_primary.desc(),
             DishRecipeLinkRecord.confidence.desc(),

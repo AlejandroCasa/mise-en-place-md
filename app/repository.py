@@ -62,6 +62,11 @@ from app.repo.search import (
     query_recipes_postgres,
     query_recipes_sqlite,
 )
+from app.repo.vinum_sync import (
+    backfill_unlinked_recipes_to_vinum_in_session,
+    cleanup_projected_dish_on_delete_in_session,
+    sync_recipe_to_vinum_dish_in_session,
+)
 
 __all__ = [
     "DEFAULT_AFFINITY_RULES",
@@ -214,6 +219,8 @@ class RecipeRepository:
                 return
             seed_utensils_and_recipes(session, self._recipe_query)
             auto_link_matching_dishes_in_session(session)
+            session.flush()
+            backfill_unlinked_recipes_to_vinum_in_session(session)
             session.commit()
 
     def _recipe_query(self) -> Any:
@@ -322,6 +329,12 @@ class RecipeRepository:
                     previous_slug=previous_slug,
                 )
                 auto_link_matching_dishes_in_session(session)
+                session.flush()
+                sync_recipe_to_vinum_dish_in_session(
+                    session,
+                    saved,
+                    previous_slug=previous_slug,
+                )
                 session.commit()
             except Exception:
                 session.rollback()
@@ -337,6 +350,7 @@ class RecipeRepository:
             record = session.scalars(select(RecipeRecord).where(RecipeRecord.slug == slug)).first()
             if record is None:
                 return False
+            cleanup_projected_dish_on_delete_in_session(session, record.id, record.slug)
             session.delete(record)
             session.commit()
             return True
@@ -391,9 +405,11 @@ class RecipeRepository:
             return list_dish_recipe_links_in_session(session)
 
     def sync_curated_dish_links(self) -> PairingSyncResponse:
-        """Idempotently create missing curated dish-to-recipe links and return totals."""
+        """Idempotently sync curated dish links and auto-project unlinked recipes to Vinum Pulse."""
         with self._session_factory() as session:
             created = auto_link_matching_dishes_in_session(session)
+            session.flush()
+            created += backfill_unlinked_recipes_to_vinum_in_session(session)
             session.commit()
             total = len(list_dish_recipe_links_in_session(session))
             return PairingSyncResponse(created=created, total_links=total)
