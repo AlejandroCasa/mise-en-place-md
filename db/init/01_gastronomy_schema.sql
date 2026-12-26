@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS enology.wines (
     appellation           text NOT NULL,
     country               text NOT NULL DEFAULT 'España',
     classification        text NOT NULL DEFAULT 'D.O.',
-    wine_type             text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose')),
+    wine_type             text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth')),
     vintage               smallint NOT NULL CHECK (vintage BETWEEN 1900 AND 2100),
     price_eur             numeric(10, 2) NOT NULL CHECK (price_eur > 0),
     serving_temp_c        numeric(4, 1) NOT NULL,
@@ -153,7 +153,7 @@ CREATE TABLE IF NOT EXISTS enology.dishes (
     tannins             numeric(4, 2) NOT NULL CHECK (tannins BETWEEN 1 AND 10),
     fruit               numeric(4, 2) NOT NULL CHECK (fruit BETWEEN 1 AND 10),
     oak                 numeric(4, 2) NOT NULL CHECK (oak BETWEEN 1 AND 10),
-    suggested_wine_type text CHECK (suggested_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose'))
+    suggested_wine_type text CHECK (suggested_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth'))
 );
 
 CREATE TABLE IF NOT EXISTS enology.cellar_items (
@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS pairing.dish_recipe_links (
 
 CREATE TABLE IF NOT EXISTS pairing.recipe_sensory_profiles (
     recipe_id          bigint PRIMARY KEY REFERENCES culinary.recipes(id) ON DELETE CASCADE,
-    dominant_wine_type text NOT NULL CHECK (dominant_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose')),
+    dominant_wine_type text NOT NULL CHECK (dominant_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth')),
     body               numeric(4, 2) CHECK (body BETWEEN 1 AND 10),
     acidity            numeric(4, 2) CHECK (acidity BETWEEN 1 AND 10),
     tannins            numeric(4, 2) CHECK (tannins BETWEEN 1 AND 10),
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS pairing.recipe_sensory_profiles (
 CREATE TABLE IF NOT EXISTS pairing.tag_wine_affinity (
     id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     keyword   text NOT NULL,
-    wine_type text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose')),
+    wine_type text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth')),
     weight    numeric(4, 2) NOT NULL DEFAULT 1.00 CHECK (weight > 0),
     UNIQUE (keyword, wine_type)
 );
