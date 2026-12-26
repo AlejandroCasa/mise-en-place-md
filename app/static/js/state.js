@@ -42,6 +42,12 @@ export const state = {
   larderFefoLoading: false,
   larderFefoData: null,
   cookStatusBanner: null,
+  importItems: [],
+  importFormat: "auto",
+  importConflictPolicy: "rename",
+  importPreview: null,
+  importLoading: false,
+  importStatusMessage: "",
 };
 
 export function extractSlugFromPath(pathname) {

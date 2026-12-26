@@ -234,6 +234,7 @@ test("split ES modules export expected domain functions and styles include A4 pr
     "allergens.js",
     "shopping.js",
     "filters.js",
+    "importer.js",
     "recipe-list.js",
     "recipe-detail.js",
     "modals.js",
@@ -651,4 +652,164 @@ test("Larder-Ledger FEFO filter, badges, and cook-recipe UI helpers are XSS-safe
   const detailSrc = fs.readFileSync(path.join(STATIC_DIR, "js", "recipe-detail.js"), "utf8");
   assert.ok(detailSrc.includes('data-action="cook-recipe"'));
   assert.ok(detailSrc.includes("Marcar Cocinada"));
+});
+
+test("unified recipe importer helpers, API exports, modal markup, XSS safety, and emoji-free constraints", async () => {
+  const apiMod = await import("../../app/static/js/api.js");
+  const importerMod = await import("../../app/static/js/importer.js");
+
+  assert.equal(typeof apiMod.fetchImportTemplate, "function");
+  assert.equal(typeof apiMod.importRecipes, "function");
+  assert.equal(typeof importerMod.buildImportItemsPayload, "function");
+  assert.equal(typeof importerMod.renderImportPreviewHtml, "function");
+  assert.equal(typeof importerMod.getSingleValidImportedRecipe, "function");
+  assert.equal(typeof viewsBarrel.buildImportItemsPayload, "function");
+  assert.equal(typeof viewsBarrel.renderImportPreviewHtml, "function");
+
+  assert.deepEqual(importerMod.buildImportItemsPayload("   ", [], "auto"), []);
+
+  const rawPayload = importerMod.buildImportItemsPayload('{"title":"Arroz"}', [], "json");
+  assert.deepEqual(rawPayload, [
+    { content: '{"title":"Arroz"}', filename: "receta.json", format: "json" },
+  ]);
+
+  const queuePayload = importerMod.buildImportItemsPayload(
+    "ignored raw text",
+    [
+      { filename: "a.md", content: "---\ntitle: A\n---" },
+      { filename: "empty.md", content: "   " },
+      { filename: "b.jsonld", content: '{"@type":"Recipe"}' },
+    ],
+    "auto"
+  );
+  assert.deepEqual(queuePayload, [
+    { content: "---\ntitle: A\n---", filename: "a.md", format: "auto" },
+    { content: '{"@type":"Recipe"}', filename: "b.jsonld", format: "auto" },
+  ]);
+
+  const previewResponse = {
+    dry_run: true,
+    on_conflict: "rename",
+    total: 2,
+    valid_count: 1,
+    imported_count: 0,
+    skipped_count: 0,
+    error_count: 1,
+    items: [
+      {
+        index: 0,
+        filename: "merluza<script>alert(1)</script>.md",
+        detected_format: "markdown",
+        status: "valid",
+        slug: "merluza-salsa-verde",
+        resolved_slug: "merluza-salsa-verde-2",
+        conflict: true,
+        errors: [],
+        warnings: [
+          {
+            field: "iterations[0].date",
+            message: "Fecha normalizada <script>bad</script>",
+            line: 12,
+          },
+        ],
+        recipe: {
+          title: "Merluza en Salsa Verde <script>xss</script>",
+          category: "Pescados y Mariscos",
+          servings: 4,
+          yield_unit: "raciones",
+          timings: { prep_minutes: 15, cook_minutes: 20, rest_minutes: 0 },
+          ingredients: [{ name: "Merluza", amount: 800, unit: "g" }],
+          steps: [{ order: 1, title: "Confitar", instruction: "Cocinar suave" }],
+          allergens: [
+            {
+              code: "fish",
+              label: "Pescado",
+              short_code: "PES",
+              source: "direct",
+              ingredients: ["Merluza"],
+              subrecipes: [],
+            },
+            {
+              code: "molluscs",
+              label: "Moluscos",
+              short_code: "MOL",
+              source: "direct",
+              ingredients: ["Almejas"],
+              subrecipes: [],
+            },
+          ],
+        },
+      },
+      {
+        index: 1,
+        filename: "rota.yaml",
+        detected_format: "yaml",
+        status: "error",
+        slug: "",
+        resolved_slug: "",
+        conflict: false,
+        errors: [
+          {
+            field: "title",
+            message: "Campo obligatorio <img src=x onerror=alert(1)>",
+            line: 4,
+          },
+        ],
+        warnings: [],
+        recipe: null,
+      },
+    ],
+  };
+
+  assert.equal(
+    importerMod.getSingleValidImportedRecipe(previewResponse)?.title,
+    "Merluza en Salsa Verde <script>xss</script>"
+  );
+
+  const previewHtml = importerMod.renderImportPreviewHtml(previewResponse, {
+    statusMessage: "Validación completa <script>bad</script>",
+  });
+  assert.ok(previewHtml.includes("Dry-Run (sin guardar)"));
+  assert.ok(previewHtml.includes("Total: 2"));
+  assert.ok(previewHtml.includes("Válidas: 1"));
+  assert.ok(previewHtml.includes("Errores: 1"));
+  assert.ok(previewHtml.includes("Conflicto slug"));
+  assert.ok(previewHtml.includes("import-error-row"));
+  assert.ok(previewHtml.includes("import-warn-row"));
+  assert.ok(previewHtml.includes("Línea 4"));
+  assert.ok(previewHtml.includes("Línea 12"));
+  assert.ok(previewHtml.includes("PES"));
+  assert.ok(previewHtml.includes("MOL"));
+  assert.ok(previewHtml.includes("35 min"));
+  assert.equal(previewHtml.includes("<script>"), false);
+  assert.equal(previewHtml.includes("<img"), false);
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(previewHtml), false);
+
+  const renamedResponse = {
+    dry_run: false,
+    on_conflict: "rename",
+    total: 2,
+    valid_count: 2,
+    imported_count: 2,
+    skipped_count: 0,
+    error_count: 0,
+    items: [
+      { index: 0, filename: "a.md", detected_format: "markdown", status: "renamed", slug: "a", resolved_slug: "a-2", conflict: true, errors: [], warnings: [], recipe: { title: "A" } },
+      { index: 1, filename: "b.md", detected_format: "markdown", status: "overwritten", slug: "b", resolved_slug: "b", conflict: true, errors: [], warnings: [], recipe: { title: "B" } },
+    ],
+  };
+  const persistedHtml = importerMod.renderImportPreviewHtml(renamedResponse);
+  assert.ok(persistedHtml.includes("Renombrada"));
+  assert.ok(persistedHtml.includes("Sobrescrita"));
+  assert.equal(persistedHtml.includes(">Error<"), false);
+
+  const indexHtml = fs.readFileSync(path.join(STATIC_DIR, "index.html"), "utf8");
+  assert.ok(indexHtml.includes('data-action="open-import-modal"'));
+  assert.ok(indexHtml.includes('data-action="import-load-demo"'));
+  assert.ok(indexHtml.includes('data-action="import-download-demo"'));
+  assert.ok(indexHtml.includes('id="import-recipe-modal"'));
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(indexHtml), false);
+
+  const importerSrc = fs.readFileSync(path.join(STATIC_DIR, "js", "importer.js"), "utf8");
+  assert.equal(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(importerSrc), false);
 });

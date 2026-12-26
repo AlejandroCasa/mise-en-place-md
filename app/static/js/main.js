@@ -5,6 +5,7 @@
 import * as api from "./api.js";
 import * as editor from "./editor.js";
 import * as filters from "./filters.js";
+import * as importer from "./importer.js";
 import * as modals from "./modals.js";
 import * as planner from "./planner.js";
 import * as recipeDetail from "./recipe-detail.js";
@@ -426,6 +427,30 @@ async function handleClickAction(el) {
     case "close-quick-capture":
       planner.closeQuickCaptureModal();
       break;
+    case "open-import-modal":
+      importer.openImportModal();
+      break;
+    case "close-import-modal":
+      importer.closeImportModal();
+      break;
+    case "import-load-demo":
+      await importer.loadDemoImportCard();
+      break;
+    case "import-download-demo":
+      await importer.downloadDemoImportCard();
+      break;
+    case "import-clear-files":
+      importer.clearImportFiles();
+      break;
+    case "import-validate":
+      await importer.runImportValidation();
+      break;
+    case "import-open-editor":
+      importer.openImportedDraftInEditor((draft) => editor.openDraftInEditor(draft));
+      break;
+    case "import-commit":
+      await importer.commitRecipeImport((id) => loadInitialData(id));
+      break;
     case "quick-capture-preview":
       await submitQuickCapture(false);
       break;
@@ -660,6 +685,15 @@ async function handleChangeAction(el) {
     case "import-bundle-zip":
       await modals.handleBundleZipImport(el, () => loadInitialData());
       break;
+    case "import-select-files":
+      await importer.handleImportFilesSelected(el);
+      break;
+    case "import-format-change":
+      state.importFormat = el.value || "auto";
+      break;
+    case "import-conflict-change":
+      state.importConflictPolicy = el.value || "rename";
+      break;
     case "menu-course-recipe":
       planner.updateMenuCourseField(
         parseInt(el.dataset.index || "-1", 10),
@@ -700,6 +734,7 @@ function setupEventDelegation() {
       if (modalId === "menu-planner-modal") planner.closeMenuPlannerModal();
       if (modalId === "quick-capture-modal") planner.closeQuickCaptureModal();
       if (modalId === "bundle-modal") modals.closeBundleModal();
+      if (modalId === "import-recipe-modal") importer.closeImportModal();
       return;
     }
 
@@ -766,6 +801,7 @@ function setupKeyboardShortcuts() {
       planner.closeMenuPlannerModal();
       planner.closeQuickCaptureModal();
       modals.closeBundleModal();
+      importer.closeImportModal();
       return;
     }
 
@@ -784,6 +820,7 @@ function setupKeyboardShortcuts() {
 document.addEventListener("DOMContentLoaded", async () => {
   setupEventDelegation();
   setupKeyboardShortcuts();
+  importer.setupImportDropzone();
   const deepLinkSlug = extractSlugFromPath(window.location.pathname);
   await loadInitialData(deepLinkSlug);
 });

@@ -195,3 +195,23 @@ export async function markRecipeCooked(
     body: JSON.stringify(payload),
   });
 }
+
+export async function fetchImportTemplate({ format = "markdown", download = false } = {}) {
+  const params = new URLSearchParams({
+    format: String(format || "markdown"),
+    download: download ? "true" : "false",
+  });
+  return fetch(`/api/recipes/import/template?${params.toString()}`);
+}
+
+export async function importRecipes({ items, dryRun = true, onConflict = "rename" }) {
+  return fetch("/api/recipes/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      items: Array.isArray(items) ? items : [],
+      dry_run: Boolean(dryRun),
+      on_conflict: String(onConflict || "rename"),
+    }),
+  });
+}
