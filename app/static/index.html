@@ -92,6 +92,32 @@
 
         <button
           type="button"
+          data-action="open-import-modal"
+          class="btn btn-secondary"
+          title="Importar fichas Markdown + YAML, JSON o Schema.org JSON-LD"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+          </svg>
+          <span class="hide-mobile">Importar</span>
+        </button>
+
+        <button
+          type="button"
+          data-action="open-bundle-modal"
+          class="btn btn-ghost"
+          title="Exportar o restaurar respaldo portátil .zip y sincronizar enlaces Vinum Pulse"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span class="hide-mobile">Backup</span>
+        </button>
+
+        <button
+          type="button"
           data-action="open-editor"
           class="btn btn-accent"
         >
@@ -144,6 +170,15 @@
           <span>Solo cocinables con mi equipo obligatorio</span>
           <input
             id="filter-cookable-today"
+            type="checkbox"
+            data-change-action="apply-filters"
+          />
+        </label>
+
+        <label for="filter-tested-only" class="cookable-toggle">
+          <span>Solo recetas ya probadas por mí</span>
+          <input
+            id="filter-tested-only"
             type="checkbox"
             data-change-action="apply-filters"
           />
@@ -213,6 +248,13 @@
                 </select>
               </div>
             </div>
+
+            <div>
+              <label for="filter-exclude-allergen" class="field-label">Excluir alérgeno (EU-14 · DAG)</label>
+              <select id="filter-exclude-allergen" data-change-action="apply-filters" class="control-select">
+                <option value="">Ninguno</option>
+              </select>
+            </div>
           </div>
         </details>
 
@@ -235,7 +277,7 @@
       </div>
 
       <div id="recipe-list-container" class="recipe-list">
-        <!-- Renderizado por módulos ES (static/js/views.js) -->
+        <!-- Renderizado por módulos ES (static/js/recipe-list.js) -->
       </div>
     </aside>
 
@@ -440,7 +482,18 @@
       <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
         <div>
           <label for="quick-capture-category" class="field-label">Categoría inicial</label>
-          <input id="quick-capture-category" list="category-suggestions" value="Principal" class="control-input" />
+          <select id="quick-capture-category" class="control-select">
+            <option value="Entrantes y Cuchara">Entrantes y Cuchara</option>
+            <option value="Ensaladas y Huerta">Ensaladas y Huerta</option>
+            <option value="Tapas y Pintxos">Tapas y Pintxos</option>
+            <option value="Pescados y Mariscos">Pescados y Mariscos</option>
+            <option value="Arroces">Arroces</option>
+            <option value="Carnes y Caza">Carnes y Caza</option>
+            <option value="Postres y Dulces">Postres y Dulces</option>
+            <option value="Platos Vegetarianos y Setas">Platos Vegetarianos y Setas</option>
+            <option value="Panadería / Masa">Panadería / Masa</option>
+            <option value="Fondo / Base">Fondo / Base</option>
+          </select>
         </div>
         <div>
           <label for="quick-capture-text" class="field-label">Texto libre o Markdown mínimo</label>
@@ -462,6 +515,126 @@
     </div>
   </div>
 
+  <!-- Modal: Respaldo Portátil (.zip) & Enlaces Vinum Pulse -->
+  <div
+    id="bundle-modal"
+    class="modal-backdrop is-hidden no-print"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="bundle-modal-title"
+    data-backdrop-close="bundle-modal"
+  >
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="bundle-modal-title" class="modal-title">Respaldo Portátil (.zip) &amp; Vinum Pulse</h2>
+          <p class="modal-subtitle">Exporta o restaura tu recetario técnico completo y gestiona los enlaces curados con Vinum Pulse.</p>
+        </div>
+        <button type="button" data-action="close-bundle-modal" class="btn btn-ghost btn-sm" aria-label="Cerrar">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div id="bundle-modal-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <span>Empaquetado Obsidian + <code class="font-mono">pairing.dish_recipe_links</code></span>
+        <button type="button" data-action="close-bundle-modal" class="btn btn-primary btn-sm">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Importador Unificado de Recetas -->
+  <div
+    id="import-recipe-modal"
+    class="modal-backdrop is-hidden no-print"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="import-modal-title"
+    data-backdrop-close="import-recipe-modal"
+  >
+    <div class="modal-dialog modal-dialog-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="import-modal-title" class="modal-title">Importar Recetas</h2>
+          <p class="modal-subtitle">Importa fichas Markdown + YAML, JSON o Schema.org JSON-LD con validación previa sin errores.</p>
+        </div>
+        <button type="button" data-action="close-import-modal" class="btn btn-ghost btn-sm" aria-label="Cerrar">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+
+      <div class="modal-subbar import-toolbar">
+        <div class="import-toolbar-group">
+          <label class="btn btn-secondary btn-sm" style="cursor: pointer;">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></svg>
+            <span>Seleccionar archivos</span>
+            <input
+              id="import-file-input"
+              type="file"
+              accept=".md,.markdown,.yaml,.yml,.json,.jsonld"
+              multiple
+              class="is-hidden"
+              data-change-action="import-select-files"
+            />
+          </label>
+
+          <button type="button" data-action="import-load-demo" class="btn btn-secondary btn-sm">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" /><path d="M14 2v6h6M8 13h8M8 17h5" /></svg>
+            <span>Cargar Tarjeta Demo</span>
+          </button>
+
+          <button type="button" data-action="import-download-demo" class="btn btn-ghost btn-sm">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 20h16" /></svg>
+            <span>Descargar Tarjeta Demo (.md)</span>
+          </button>
+        </div>
+
+        <div class="import-toolbar-selects">
+          <label for="import-format-select" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;">Formato de entrada</label>
+          <select id="import-format-select" data-change-action="import-format-change" class="control-select">
+            <option value="auto">Formato: Auto</option>
+            <option value="markdown">Markdown + YAML</option>
+            <option value="yaml">YAML</option>
+            <option value="json">JSON</option>
+            <option value="jsonld">Schema.org JSON-LD</option>
+          </select>
+
+          <label for="import-conflict-select" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;">Política ante conflicto</label>
+          <select id="import-conflict-select" data-change-action="import-conflict-change" class="control-select">
+            <option value="rename">Conflicto: Renombrar</option>
+            <option value="overwrite">Conflicto: Sobrescribir</option>
+            <option value="skip">Conflicto: Omitir</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="modal-body import-modal-body">
+        <div id="import-dropzone" class="import-dropzone">
+          <div id="import-files-strip" class="import-files-strip"></div>
+          <label for="import-raw-textarea" class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;">Contenido de receta a importar</label>
+          <textarea
+            id="import-raw-textarea"
+            class="raw-md-editor import-textarea"
+            spellcheck="false"
+            placeholder="Pega aquí una ficha en Markdown + YAML Frontmatter, YAML, JSON o Schema.org JSON-LD, o pulsa «Cargar Tarjeta Demo» para probar al instante."
+          ></textarea>
+        </div>
+
+        <div id="import-preview-panel" class="import-preview-panel"></div>
+      </div>
+
+      <div class="modal-footer">
+        <span id="import-footer-status">Pega una ficha técnica o carga la tarjeta demo para validar.</span>
+        <div class="import-footer-actions">
+          <button type="button" data-action="close-import-modal" class="btn btn-ghost btn-sm">Cancelar</button>
+          <button type="button" data-action="import-validate" class="btn btn-secondary btn-sm">Validar (Dry-Run)</button>
+          <button id="btn-import-open-editor" type="button" data-action="import-open-editor" class="btn btn-secondary btn-sm" disabled>Abrir en editor</button>
+          <button id="btn-import-commit" type="button" data-action="import-commit" class="btn btn-accent btn-sm">Importar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="menu-print-card-container" class="print-menu-card-host" aria-hidden="true"></div>
   <script type="module" src="/static/js/main.js"></script>
 </body>
 </html>

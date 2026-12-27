@@ -31,6 +31,11 @@ def compute_recipe_food_cost(recipe: Recipe, scale_factor: float = 1.0) -> tuple
     return round(sum(costs), 2), len(costs)
 
 
+def _divide_optional(total: float | None, servings: float) -> float | None:
+    """Return rounded per-serving EUR figure when total is defined."""
+    return round(total / servings, 2) if total is not None else None
+
+
 def build_recipe_cost_summary(
     recipe: Recipe,
     paired_wine_price_eur: float | None = None,
@@ -39,14 +44,12 @@ def build_recipe_cost_summary(
     total_food_cost, priced_count = compute_recipe_food_cost(recipe, scale_factor=1.0)
     servings = float(recipe.servings) if recipe.servings > 0 else 1.0
 
-    food_per_serving = round(total_food_cost / servings, 2) if total_food_cost is not None else None
-    wine_per_serving = (
-        round(paired_wine_price_eur / servings, 2) if paired_wine_price_eur is not None else None
+    food_per_serving = _divide_optional(total_food_cost, servings)
+    wine_per_serving = _divide_optional(paired_wine_price_eur, servings)
+    has_any = food_per_serving is not None or wine_per_serving is not None
+    total_per_guest = (
+        round((food_per_serving or 0.0) + (wine_per_serving or 0.0), 2) if has_any else None
     )
-
-    total_per_guest: float | None = None
-    if food_per_serving is not None or wine_per_serving is not None:
-        total_per_guest = round((food_per_serving or 0.0) + (wine_per_serving or 0.0), 2)
 
     return RecipeCostSummary(
         recipe_slug=recipe.id,

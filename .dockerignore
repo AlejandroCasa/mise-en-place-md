@@ -19,8 +19,10 @@ tests/
 /README.md
 /AGENTS.md
 /BACKLOG.md
-iniciar.bat
-run.py
+/CHANGELOG.md
+deploy/
+k8s/
+policy/
 requirements.txt
 docker-compose.yml
 Dockerfile

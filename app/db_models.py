@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -10,6 +10,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     FetchedValue,
     ForeignKey,
@@ -50,6 +51,7 @@ class RecipeRecord(Base):
     subtitle: Mapped[str] = mapped_column(Text, default="", nullable=False)
     category: Mapped[str] = mapped_column(Text, default="Principal", nullable=False)
     is_subrecipe: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     difficulty: Mapped[int] = mapped_column(SmallInteger, default=3, nullable=False)
     rating: Mapped[Decimal] = mapped_column(Numeric(3, 2), default=Decimal("0.00"), nullable=False)
     servings: Mapped[Decimal] = mapped_column(
@@ -74,6 +76,9 @@ class RecipeRecord(Base):
     chef_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     cover_photo_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
     gallery: Mapped[list[dict[str, Any]]] = mapped_column(JsonDocType, default=list, nullable=False)
+    allergen_overrides: Mapped[dict[str, Any]] = mapped_column(
+        JsonDocType, default=dict, nullable=False
+    )
     search_tsv: Mapped[str | None] = mapped_column(
         TSVectorType,
         FetchedValue(),
@@ -330,3 +335,34 @@ class TagWineAffinityRecord(Base):
     keyword: Mapped[str] = mapped_column(Text, nullable=False)
     wine_type: Mapped[str] = mapped_column(Text, nullable=False)
     weight: Mapped[Decimal] = mapped_column(Numeric(4, 2), default=Decimal("1.00"), nullable=False)
+
+
+class AIDailyQuotaRecord(Base):
+    """Persistent UTC daily counter enforcing FinOps MISE_AI_DAILY_LIMIT across workers."""
+
+    __tablename__ = "ai_daily_quota"
+    __table_args__ = {"schema": "culinary"}
+
+    usage_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    request_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False
+    )
+
+
+class OutboxEventRecord(Base):
+    """Transactional outbox event in culinary bounded context (zero cross-schema FKs)."""
+
+    __tablename__ = "outbox_events"
+    __table_args__ = {"schema": "culinary"}
+
+    id: Mapped[int] = mapped_column(IdType, Identity(always=True), primary_key=True)
+    event_id: Mapped[str] = mapped_column(Text, unique=True, nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    aggregate_id: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(Text, unique=True, nullable=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JsonDocType, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, nullable=False
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

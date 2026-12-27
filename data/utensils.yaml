@@ -68,3 +68,8 @@
   category: Vanguardia
   owned: false
   specs: Viruta de haya o roble bajo campana
+- id: slow-cooker-5l
+  name: Slow Cooker / Olla de Cocción Lenta (5L)
+  category: Cocción
+  owned: true
+  specs: Capacidad 5L, cocción prolongada a baja temperatura (Baja/Alta/Mantener caliente)

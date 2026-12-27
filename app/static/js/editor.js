@@ -3,14 +3,57 @@
 // ============================================================================
 
 import * as api from "./api.js";
-import { ICONS } from "./constants.js";
-import { escapeHtml, state } from "./state.js";
-import { renderEmptyState, renderRecipeDetail } from "./views.js";
+import { EU_14_ALLERGENS } from "./allergens.js";
+import {
+  CANONICAL_CATEGORY_ORDER,
+  CANONICAL_TECHNIQUES,
+  CANONICAL_UNITS,
+  ICONS,
+  WINE_TYPE_ES,
+} from "./constants.js";
+import { escapeHtml, formatAIQuotaSummary, state } from "./state.js";
+import { renderEmptyState, renderRecipeDetail } from "./recipe-detail.js";
+
+export function renderAIQuotaIndicatorHtml(quota = state.aiQuota) {
+  const summary = formatAIQuotaSummary(quota);
+  const cls = summary.statusClass ? ` ${summary.statusClass}` : "";
+  return `<span id="editor-ai-quota-pill" class="meta-pill ai-quota-pill${cls}" title="${escapeHtml(summary.tooltipText)}">${escapeHtml(summary.badgeText)}</span>`;
+}
+
+export function updateEditorAIQuotaUI(quota = state.aiQuota) {
+  if (typeof document === "undefined") return;
+  const summary = formatAIQuotaSummary(quota);
+  const pill = document.getElementById("editor-ai-quota-pill");
+  if (pill) {
+    pill.textContent = summary.badgeText;
+    pill.title = summary.tooltipText;
+    pill.className = summary.statusClass
+      ? `meta-pill ai-quota-pill ${summary.statusClass}`
+      : "meta-pill ai-quota-pill";
+  }
+  for (const btn of document.querySelectorAll('button[data-action="improve-text-ai"]')) {
+    btn.title = summary.tooltipText;
+  }
+}
+
+export async function refreshEditorAIQuota() {
+  try {
+    const res = await api.fetchAIQuotaStatus();
+    if (!res.ok) return null;
+    const quota = await res.json();
+    state.aiQuota = quota;
+    updateEditorAIQuotaUI(quota);
+    return quota;
+  } catch {
+    return null;
+  }
+}
 
 export function openDraftInEditor(draft) {
   state.editingOriginalId = null;
   state.editingDraft = structuredClone(draft);
   renderRecipeEditor();
+  void refreshEditorAIQuota();
 }
 
 export function openRecipeEditor(recipeId = null) {
@@ -23,8 +66,9 @@ export function openRecipeEditor(recipeId = null) {
       id: "",
       title: "",
       subtitle: "",
-      category: "Principal",
+      category: CANONICAL_CATEGORY_ORDER[0],
       is_subrecipe: false,
+      tested: false,
       difficulty: 3,
       rating: 4.5,
       servings: 4,
@@ -62,9 +106,14 @@ export function openRecipeEditor(recipeId = null) {
       iterations: [],
       cover_photo: "",
       gallery: [],
+      allergen_overrides: { include: [], exclude: [], notes: "" },
     };
   }
+  if (!state.editingDraft.allergen_overrides) {
+    state.editingDraft.allergen_overrides = { include: [], exclude: [], notes: "" };
+  }
   renderRecipeEditor();
+  void refreshEditorAIQuota();
 }
 
 export function syncDraftScalarsFromDOM() {
@@ -75,6 +124,8 @@ export function syncDraftScalarsFromDOM() {
   state.editingDraft.category = val("ed-category") || "Principal";
   state.editingDraft.is_subrecipe =
     document.getElementById("ed-is-subrecipe")?.checked || false;
+  state.editingDraft.tested =
+    document.getElementById("ed-tested")?.checked || false;
   state.editingDraft.difficulty = parseInt(val("ed-difficulty") || "3", 10);
   state.editingDraft.rating = parseFloat(val("ed-rating") || "0");
   state.editingDraft.servings = parseFloat(val("ed-servings") || "4") || 1;
@@ -82,10 +133,6 @@ export function syncDraftScalarsFromDOM() {
   state.editingDraft.scaling_mode = val("ed-scaling-mode") || "servings";
   state.editingDraft.cover_photo = val("ed-cover-photo");
 
-  state.editingDraft.techniques = val("ed-techniques")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
   state.editingDraft.tags = val("ed-tags")
     .split(",")
     .map((s) => s.trim())
@@ -100,6 +147,11 @@ export function syncDraftScalarsFromDOM() {
 
   state.editingDraft.plating_notes = val("ed-plating-notes");
   state.editingDraft.chef_notes = val("ed-chef-notes");
+  state.editingDraft.allergen_overrides = {
+    include: [...(state.editingDraft.allergen_overrides?.include || [])],
+    exclude: [...(state.editingDraft.allergen_overrides?.exclude || [])],
+    notes: val("ed-allergen-notes"),
+  };
 }
 
 export function renderRecipeEditor() {
@@ -107,9 +159,19 @@ export function renderRecipeEditor() {
   if (!container || !state.editingDraft) return;
 
   const d = state.editingDraft;
+  const aiSummary = formatAIQuotaSummary(state.aiQuota);
   const otherRecipes = state.allRecipes.filter(
     (r) => r.id !== state.editingOriginalId
   );
+  const categoryOptions = [...CANONICAL_CATEGORY_ORDER];
+  for (const r of state.allRecipes) {
+    if (r.category && !categoryOptions.includes(r.category)) {
+      categoryOptions.push(r.category);
+    }
+  }
+  if (d.category && !categoryOptions.includes(d.category)) {
+    categoryOptions.push(d.category);
+  }
 
   container.innerHTML = `
     <div class="editor-shell">
@@ -118,11 +180,9 @@ export function renderRecipeEditor() {
           <h1 class="sheet-title" style="font-size: 26px;">
             ${state.editingOriginalId ? `Editar: ${escapeHtml(d.title)}` : "Nueva Ficha Técnica"}
           </h1>
-          <p style="font-size: 12.5px; color: var(--ink-tertiary); margin-top: 2px;">
-            Persistido en PostgreSQL (<code class="font-mono">culinary.recipes</code>) con exportación Markdown/YAML.
-          </p>
         </div>
         <div class="sheet-actions">
+          ${renderAIQuotaIndicatorHtml(state.aiQuota)}
           <button type="button" data-action="cancel-editor" class="btn btn-secondary">Cancelar</button>
           <button type="button" data-action="save-editor" class="btn btn-accent">Guardar receta</button>
         </div>
@@ -137,26 +197,30 @@ export function renderRecipeEditor() {
           </div>
           <div class="col-4">
             <label for="ed-category" class="field-label">Categoría</label>
-            <input id="ed-category" list="category-suggestions" value="${escapeHtml(d.category)}" class="control-input" />
-            <datalist id="category-suggestions">
-              <option value="Entrantes y Cuchara"></option>
-              <option value="Ensaladas y Huerta"></option>
-              <option value="Tapas y Pintxos"></option>
-              <option value="Pescados y Mariscos"></option>
-              <option value="Arroces"></option>
-              <option value="Carnes y Caza"></option>
-              <option value="Postres y Dulces"></option>
-              <option value="Platos Vegetarianos y Setas"></option>
-              <option value="Panadería / Masa"></option>
-              <option value="Fondo / Base"></option>
-            </datalist>
+            <select id="ed-category" class="control-select">
+              ${categoryOptions
+                .map(
+                  (cat) =>
+                    `<option value="${escapeHtml(cat)}" ${d.category === cat ? "selected" : ""}>${escapeHtml(cat)}</option>`
+                )
+                .join("")}
+            </select>
           </div>
           <div class="col-8">
-            <label for="ed-subtitle" class="field-label">Subtítulo gastronómico</label>
+            <div class="field-label-row">
+              <label for="ed-subtitle" class="field-label">Subtítulo gastronómico</label>
+              <button type="button" data-action="improve-text-ai" data-ai-field="subtitle" class="btn-ai-improve" title="${escapeHtml(aiSummary.tooltipText)}">
+                ${ICONS.sparkles} <span>Mejorar texto</span>
+              </button>
+            </div>
             <input id="ed-subtitle" type="text" value="${escapeHtml(d.subtitle)}" placeholder="Breve descripción técnica..." class="control-input" />
           </div>
-          <div class="col-4" style="display: flex; align-items: end;">
-            <label class="cookable-toggle" style="width: 100%; height: 34px;">
+          <div class="col-4" style="display: flex; flex-direction: column; gap: 6px; justify-content: flex-end;">
+            <label class="cookable-toggle" style="width: 100%; height: 32px;">
+              <span>Ya probada por mí</span>
+              <input id="ed-tested" type="checkbox" ${d.tested ? "checked" : ""} />
+            </label>
+            <label class="cookable-toggle" style="width: 100%; height: 32px;">
               <span>Es sub-receta / base</span>
               <input id="ed-is-subrecipe" type="checkbox" ${d.is_subrecipe ? "checked" : ""} />
             </label>
@@ -190,15 +254,17 @@ export function renderRecipeEditor() {
         </div>
 
         <div class="editor-grid-12">
-          <div class="col-4">
-            <label for="ed-techniques" class="field-label">Técnicas (separadas por coma)</label>
-            <input id="ed-techniques" type="text" value="${escapeHtml((d.techniques || []).join(", "))}" placeholder="Sous-vide, Maillard..." class="control-input" />
-          </div>
-          <div class="col-4">
-            <label for="ed-tags" class="field-label">Etiquetas (impulsan el maridaje)</label>
+          <div class="col-6">
+            <div class="field-label-row">
+              <label for="ed-tags" class="field-label">Etiquetas (impulsan el maridaje)</label>
+              <button type="button" data-action="editor-recalculate-wine" class="btn-ai-improve" title="Recalcular maridaje sugerido según las etiquetas e ingredientes actuales">
+                ${ICONS.refresh} <span>Recalcular maridaje</span>
+              </button>
+            </div>
             <input id="ed-tags" type="text" value="${escapeHtml((d.tags || []).join(", "))}" placeholder="carrillera, setas, otoño..." class="control-input" />
+            <div id="editor-wine-preview" class="editor-wine-preview is-hidden"></div>
           </div>
-          <div class="col-4">
+          <div class="col-6">
             <label for="ed-cover-photo" class="field-label">Foto principal</label>
             <div style="display: flex; gap: 6px;">
               <input id="ed-cover-photo" type="text" value="${escapeHtml(d.cover_photo || "")}" placeholder="/media/foto.jpg" class="control-input font-mono" />
@@ -207,6 +273,54 @@ export function renderRecipeEditor() {
                 <input type="file" accept="image/*" class="is-hidden" data-change-action="upload-cover-photo" />
               </label>
             </div>
+          </div>
+        </div>
+
+        <div style="margin-top: 10px;">
+          <div class="field-label-row" style="margin-bottom: 6px;">
+            <span class="field-label">Técnicas culinarias (${(d.techniques || []).length} seleccionadas)</span>
+          </div>
+          <div class="tech-chip-grid" role="group" aria-label="Catálogo de técnicas culinarias">
+            ${[
+              ...CANONICAL_TECHNIQUES,
+              ...(d.techniques || []).filter((t) => !CANONICAL_TECHNIQUES.includes(t)),
+            ]
+              .map((tech) => {
+                const isActive = (d.techniques || []).includes(tech);
+                return `<button type="button" data-action="editor-toggle-technique" data-technique="${escapeHtml(tech)}" class="tech-chip ${isActive ? "is-active" : ""}" aria-pressed="${isActive ? "true" : "false"}">${escapeHtml(tech)}</button>`;
+              })
+              .join("")}
+          </div>
+          <div style="display: flex; gap: 6px; margin-top: 8px; max-width: 360px;">
+            <input id="ed-custom-technique" type="text" placeholder="Añadir técnica personalizada..." class="control-input" />
+            <button type="button" data-action="editor-add-custom-technique" class="btn btn-secondary btn-sm">Añadir</button>
+          </div>
+        </div>
+        <div style="margin-top: 10px;">
+          <div class="field-label-row" style="margin-bottom: 6px;">
+            <span class="field-label">Alérgenos EU-14 — Override manual del Chef</span>
+          </div>
+          <div class="allergen-override-grid">
+            ${EU_14_ALLERGENS.map((alg) => {
+              const inc = (d.allergen_overrides?.include || []).includes(alg.code);
+              const exc = (d.allergen_overrides?.exclude || []).includes(alg.code);
+              const mode = inc ? "include" : exc ? "exclude" : "auto";
+              return `
+                <div class="allergen-override-cell">
+                  <span class="font-mono" style="font-size: 11px; font-weight: 600;">${escapeHtml(alg.short_code)}</span>
+                  <span style="font-size: 11.5px; color: var(--ink-secondary); flex: 1;">${escapeHtml(alg.label)}</span>
+                  <div class="allergen-mode-group">
+                    <button type="button" data-action="editor-set-allergen" data-allergen-code="${escapeHtml(alg.code)}" data-allergen-mode="auto" class="allergen-mode-btn ${mode === "auto" ? "is-active" : ""}">Auto</button>
+                    <button type="button" data-action="editor-set-allergen" data-allergen-code="${escapeHtml(alg.code)}" data-allergen-mode="include" class="allergen-mode-btn ${mode === "include" ? "is-include" : ""}">+Inc</button>
+                    <button type="button" data-action="editor-set-allergen" data-allergen-code="${escapeHtml(alg.code)}" data-allergen-mode="exclude" class="allergen-mode-btn ${mode === "exclude" ? "is-exclude" : ""}">-Exc</button>
+                  </div>
+                </div>
+              `;
+            }).join("")}
+          </div>
+          <div style="margin-top: 8px;">
+            <label for="ed-allergen-notes" class="field-label">Nota de alérgenos / trazas (opcional)</label>
+            <input id="ed-allergen-notes" type="text" value="${escapeHtml(d.allergen_overrides?.notes || "")}" placeholder="Ej. Excluido lácteo tras sustituir mantequilla por AOVE" class="control-input" />
           </div>
         </div>
       </section>
@@ -323,7 +437,17 @@ export function renderRecipeEditor() {
               </div>
               <div class="col-2" style="display: flex; gap: 4px;">
                 <input type="number" step="any" value="${ing.amount ?? ""}" data-editor-collection="ingredients" data-index="${idx}" data-field="amount" data-kind="nullable-float" placeholder="Cant." class="control-input font-mono" />
-                <input type="text" value="${escapeHtml(ing.unit || "g")}" data-editor-collection="ingredients" data-index="${idx}" data-field="unit" data-kind="string" placeholder="g" class="control-input font-mono" style="width: 56px;" />
+                <select data-editor-collection="ingredients" data-index="${idx}" data-field="unit" data-kind="string" aria-label="Unidad" class="control-select font-mono" style="width: 82px; flex-shrink: 0;">
+                  ${[
+                    ...CANONICAL_UNITS,
+                    ...(ing.unit && !CANONICAL_UNITS.includes(ing.unit) ? [ing.unit] : []),
+                  ]
+                    .map(
+                      (u) =>
+                        `<option value="${escapeHtml(u)}" ${(ing.unit || "g") === u ? "selected" : ""}>${escapeHtml(u)}</option>`
+                    )
+                    .join("")}
+                </select>
               </div>
               <div class="col-2">
                 <input type="text" value="${escapeHtml(ing.group || "Principal")}" data-editor-collection="ingredients" data-index="${idx}" data-field="group" data-kind="string" placeholder="Grupo" class="control-input" />
@@ -365,7 +489,17 @@ export function renderRecipeEditor() {
             <div class="col-4" style="font-size: 13px; font-weight: 600;">${escapeHtml(sr.name)}</div>
             <div class="col-3" style="display: flex; gap: 4px;">
               <input type="number" step="any" value="${sr.amount ?? ""}" data-editor-collection="subrecipes" data-index="${idx}" data-field="amount" data-kind="nullable-float" placeholder="Cant." class="control-input font-mono" />
-              <input type="text" value="${escapeHtml(sr.unit || "ml")}" data-editor-collection="subrecipes" data-index="${idx}" data-field="unit" data-kind="string" class="control-input font-mono" style="width: 60px;" />
+              <select data-editor-collection="subrecipes" data-index="${idx}" data-field="unit" data-kind="string" aria-label="Unidad de sub-receta" class="control-select font-mono" style="width: 82px; flex-shrink: 0;">
+                ${[
+                  ...CANONICAL_UNITS,
+                  ...(sr.unit && !CANONICAL_UNITS.includes(sr.unit) ? [sr.unit] : []),
+                ]
+                  .map(
+                    (u) =>
+                      `<option value="${escapeHtml(u)}" ${(sr.unit || "ml") === u ? "selected" : ""}>${escapeHtml(u)}</option>`
+                  )
+                  .join("")}
+              </select>
             </div>
             <div class="col-4">
               <input type="text" value="${escapeHtml(sr.notes || "")}" data-editor-collection="subrecipes" data-index="${idx}" data-field="notes" data-kind="string" placeholder="Aplicación" class="control-input" />
@@ -430,11 +564,21 @@ export function renderRecipeEditor() {
       <section class="editor-section">
         <div class="notes-grid" style="border-top: none; padding-top: 0;">
           <div>
-            <label for="ed-plating-notes" class="field-label">Emplatado, acabado y pase</label>
+            <div class="field-label-row">
+              <label for="ed-plating-notes" class="field-label">Emplatado, acabado y pase</label>
+              <button type="button" data-action="improve-text-ai" data-ai-field="plating_notes" class="btn-ai-improve" title="${escapeHtml(aiSummary.tooltipText)}">
+                ${ICONS.sparkles} <span>Mejorar texto</span>
+              </button>
+            </div>
             <textarea id="ed-plating-notes" rows="3" class="control-textarea">${escapeHtml(d.plating_notes || "")}</textarea>
           </div>
           <div>
-            <label for="ed-chef-notes" class="field-label">Notas técnicas y conservación</label>
+            <div class="field-label-row">
+              <label for="ed-chef-notes" class="field-label">Notas técnicas y conservación</label>
+              <button type="button" data-action="improve-text-ai" data-ai-field="chef_notes" class="btn-ai-improve" title="${escapeHtml(aiSummary.tooltipText)}">
+                ${ICONS.sparkles} <span>Mejorar texto</span>
+              </button>
+            </div>
             <textarea id="ed-chef-notes" rows="3" class="control-textarea">${escapeHtml(d.chef_notes || "")}</textarea>
           </div>
         </div>
@@ -566,6 +710,166 @@ export function editorRemoveRow(collection, idx) {
   if (!state.editingDraft || !Array.isArray(state.editingDraft[collection])) return;
   state.editingDraft[collection].splice(idx, 1);
   renderRecipeEditor();
+}
+
+export function editorToggleTechnique(techniqueName) {
+  if (!techniqueName || !state.editingDraft) return;
+  syncDraftScalarsFromDOM();
+  const current = new Set(state.editingDraft.techniques || []);
+  if (current.has(techniqueName)) current.delete(techniqueName);
+  else current.add(techniqueName);
+  state.editingDraft.techniques = Array.from(current);
+  renderRecipeEditor();
+}
+
+export function editorAddCustomTechnique() {
+  if (!state.editingDraft) return;
+  syncDraftScalarsFromDOM();
+  const input = document.getElementById("ed-custom-technique");
+  const clean = (input?.value || "").trim();
+  if (!clean) return;
+  const current = new Set(state.editingDraft.techniques || []);
+  current.add(clean);
+  state.editingDraft.techniques = Array.from(current);
+  renderRecipeEditor();
+}
+
+export function editorSetAllergenOverride(code, mode) {
+  if (!code || !state.editingDraft) return;
+  syncDraftScalarsFromDOM();
+  const ov = state.editingDraft.allergen_overrides || { include: [], exclude: [], notes: "" };
+  const inc = new Set((ov.include || []).filter((c) => c !== code));
+  const exc = new Set((ov.exclude || []).filter((c) => c !== code));
+  if (mode === "include") inc.add(code);
+  else if (mode === "exclude") exc.add(code);
+  state.editingDraft.allergen_overrides = {
+    include: Array.from(inc),
+    exclude: Array.from(exc),
+    notes: ov.notes || "",
+  };
+  renderRecipeEditor();
+}
+
+export async function improveEditorFieldWithAI(field, btnEl) {
+  if (!state.editingDraft) return;
+  syncDraftScalarsFromDOM();
+
+  const fieldMap = {
+    subtitle: "ed-subtitle",
+    plating_notes: "ed-plating-notes",
+    chef_notes: "ed-chef-notes",
+  };
+  const inputId = fieldMap[field];
+  const targetEl = inputId ? document.getElementById(inputId) : null;
+  if (!targetEl) return;
+
+  const originalHtml = btnEl ? btnEl.innerHTML : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = `<span>Mejorando...</span>`;
+  }
+
+  try {
+    const res = await api.improveTextWithAI({
+      field,
+      text: targetEl.value || "",
+      title: state.editingDraft.title || "",
+      category: state.editingDraft.category || "",
+      techniques: state.editingDraft.techniques || [],
+      ingredients: (state.editingDraft.ingredients || [])
+        .map((i) => i.name)
+        .filter(Boolean),
+    });
+    if (!res.ok) {
+      let detail = "No se pudo mejorar el texto con IA.";
+      try {
+        const err = await res.json();
+        if (err && err.detail) detail = err.detail;
+      } catch {
+        // ignore JSON parse error
+      }
+      void refreshEditorAIQuota();
+      alert(detail);
+      return;
+    }
+    const data = await res.json();
+    if (data.improved_text) {
+      targetEl.value = data.improved_text;
+      state.editingDraft[field] = data.improved_text;
+    }
+    if (typeof data.quota_remaining === "number" && typeof data.quota_limit === "number") {
+      state.aiQuota = {
+        used: Number(data.quota_used) || 0,
+        limit: data.quota_limit,
+        remaining: data.quota_remaining,
+        configured: true,
+      };
+      updateEditorAIQuotaUI(state.aiQuota);
+    } else {
+      void refreshEditorAIQuota();
+    }
+  } catch {
+    alert("Error de red al contactar con el servicio de mejora de texto.");
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = originalHtml;
+    }
+  }
+}
+
+export async function recalculateEditorWinePreview(btnEl) {
+  if (!state.editingDraft) return;
+  syncDraftScalarsFromDOM();
+
+  const slot = document.getElementById("editor-wine-preview");
+  if (!slot) return;
+
+  const originalHtml = btnEl ? btnEl.innerHTML : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = `<span>Recalculando...</span>`;
+  }
+
+  try {
+    const res = await api.previewWineSuggestion({
+      recipe_slug: state.editingOriginalId || state.editingDraft.id || "",
+      title: state.editingDraft.title || "",
+      subtitle: state.editingDraft.subtitle || "",
+      category: state.editingDraft.category || "",
+      tags: state.editingDraft.tags || [],
+      ingredients: (state.editingDraft.ingredients || [])
+        .map((i) => i.name)
+        .filter(Boolean),
+    });
+    slot.classList.remove("is-hidden");
+    if (!res.ok) {
+      slot.innerHTML = `<span style="color: var(--thermal-red);">No se pudo recalcular el maridaje (verifica el catálogo de Vinum Pulse).</span>`;
+      return;
+    }
+    const data = await res.json();
+    if (state.editingOriginalId) {
+      state.wineSuggestionCache.set(state.editingOriginalId, data);
+    }
+    const wine = data.recommended_wine;
+    const typeEs = WINE_TYPE_ES[data.dominant_wine_type] || data.dominant_wine_type;
+    const kws =
+      data.matched_keywords && data.matched_keywords.length > 0
+        ? ` · Coincidencias: ${escapeHtml(data.matched_keywords.slice(0, 5).join(", "))}`
+        : "";
+    slot.innerHTML = `
+      <strong>${escapeHtml(typeEs)}: ${escapeHtml(wine.name)} (${escapeHtml(String(wine.vintage))})</strong>
+      <span style="color: var(--ink-secondary);"> — ${escapeHtml(wine.appellation)} · ${Number(wine.price_eur).toFixed(2)} €${kws}</span>
+    `;
+  } catch {
+    slot.classList.remove("is-hidden");
+    slot.innerHTML = `<span style="color: var(--thermal-red);">Error de red al recalcular el maridaje.</span>`;
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = originalHtml;
+    }
+  }
 }
 
 export async function uploadCoverPhoto(inputEl) {

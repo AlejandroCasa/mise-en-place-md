@@ -4,6 +4,75 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+AllergenCode = Literal[
+    "gluten",
+    "crustaceans",
+    "eggs",
+    "fish",
+    "peanuts",
+    "soybeans",
+    "milk",
+    "nuts",
+    "celery",
+    "mustard",
+    "sesame",
+    "sulphites",
+    "lupin",
+    "molluscs",
+]
+
+
+class AllergenOverrides(BaseModel):
+    """Chef manual overrides to force-include or exclude EU-14 allergens."""
+
+    include: list[AllergenCode] = Field(
+        default_factory=list,
+        description="EU-14 allergen codes manually added by the chef",
+    )
+    exclude: list[AllergenCode] = Field(
+        default_factory=list,
+        description="EU-14 allergen codes manually excluded by the chef",
+    )
+    notes: str = Field(
+        default="",
+        description="Optional chef justification for allergen override or cross-contact note",
+    )
+
+
+class RecipeAllergen(BaseModel):
+    """Resolved EU-14 mandatory allergen entry for a recipe or menu course."""
+
+    code: AllergenCode = Field(..., description="Canonical EU-14 allergen identifier")
+    label: str = Field(..., description="Spanish human-readable allergen label")
+    short_code: str = Field(..., description="Compact 3-letter badge code")
+    source: Literal["direct", "subrecipe", "manual"] = Field(
+        default="direct",
+        description="Origin of the allergen: direct ingredient, subrecipe DAG, or manual override",
+    )
+    ingredients: list[str] = Field(
+        default_factory=list,
+        description="Ingredient names triggering this allergen",
+    )
+    subrecipes: list[str] = Field(
+        default_factory=list,
+        description="Sub-recipe titles/slugs propagating this allergen",
+    )
+
+
+class IngredientSubstitution(BaseModel):
+    """Validated culinary substitution recommendation for an allergenic ingredient."""
+
+    ingredient_name: str = Field(..., description="Original recipe ingredient name")
+    allergen_code: AllergenCode = Field(..., description="EU-14 allergen code addressed")
+    allergen_label: str = Field(..., description="Spanish label for the allergen")
+    substitute: str = Field(..., description="Validated culinary substitute")
+    ratio: str = Field(..., description="Recommended conversion ratio or scaling rule")
+    notes: str = Field(..., description="Technical behavior and kitchen execution note")
+    source_recipe: str = Field(
+        default="",
+        description="Recipe or sub-recipe title where this ingredient appears",
+    )
+
 
 class UtensilCatalogItem(BaseModel):
     id: str = Field(..., description="Slug único del utensilio, ej. 'roner-sous-vide'")
@@ -130,6 +199,10 @@ class Recipe(BaseModel):
         default=False,
         description="Si es una sub-receta / elaboración base (fondo, salsa madre, masa, aceite)",
     )
+    tested: bool = Field(
+        default=False,
+        description="Si la receta ya ha sido cocinada y probada por el chef",
+    )
     difficulty: int = Field(default=3, ge=1, le=5, description="Complejidad técnica de 1 a 5")
     rating: float = Field(default=0.0, ge=0.0, le=5.0, description="Valoración personal de 0 a 5")
     servings: float = Field(default=4.0, gt=0, description="Raciones o unidades base")
@@ -157,6 +230,18 @@ class Recipe(BaseModel):
     )
     cover_photo: str = Field(default="", description="Foto principal del plato")
     gallery: list[GalleryPhoto] = Field(default_factory=list, description="Galería de fotos")
+    allergen_overrides: AllergenOverrides = Field(
+        default_factory=AllergenOverrides,
+        description="Overrides manuales del chef sobre alérgenos EU-14",
+    )
+    allergens: list[RecipeAllergen] = Field(
+        default_factory=list,
+        description="Alérgenos EU-14 resueltos recursivamente en todo el grafo DAG",
+    )
+    substitutions: list[IngredientSubstitution] = Field(
+        default_factory=list,
+        description="Guía validada de sustituciones por ingrediente alergénico",
+    )
     created_at: str = Field(default="", description="Fecha de creación ISO")
     updated_at: str = Field(default="", description="Fecha de última modificación ISO")
 
@@ -272,6 +357,7 @@ class ShoppingListItem(BaseModel):
     name: str
     total_amount: float | None = None
     unit: str
+    aisle: str = "Otros"
     sources: list[str] = Field(default_factory=list)
     estimated_cost_eur: float | None = None
 
@@ -298,6 +384,7 @@ class MenuCourseSummary(BaseModel):
     food_cost_eur: float | None = None
     wine: WineSuggestionItem | None = None
     subrecipes_used: list[str] = Field(default_factory=list)
+    allergens: list[RecipeAllergen] = Field(default_factory=list)
 
 
 class MenuPlanResponse(BaseModel):
@@ -308,6 +395,7 @@ class MenuPlanResponse(BaseModel):
     courses: list[MenuCourseSummary]
     shopping_list: list[ShoppingListItem]
     timeline: list[MenuTimelineStep]
+    allergens: list[RecipeAllergen] = Field(default_factory=list)
     total_food_cost_eur: float | None = None
     total_wine_cost_eur: float | None = None
     total_menu_cost_eur: float | None = None
@@ -359,3 +447,241 @@ class DishRecipeLinkResponse(BaseModel):
     is_primary: bool
     match_source: str
     confidence: float
+
+
+class RecipeTestedUpdate(BaseModel):
+    """Payload to toggle whether a recipe has been cooked/tested by the chef."""
+
+    tested: bool
+
+
+class ImproveTextRequest(BaseModel):
+    """Payload to improve a culinary text field with Google Gemini."""
+
+    field: Literal["subtitle", "plating_notes", "chef_notes"] = Field(default="subtitle")
+    text: str = Field(default="", max_length=6000)
+    title: str = Field(default="", max_length=300)
+    category: str = Field(default="", max_length=120)
+    techniques: list[str] = Field(default_factory=list)
+    ingredients: list[str] = Field(default_factory=list)
+
+
+class ImproveTextResponse(BaseModel):
+    """Improved culinary prose returned by Google Gemini."""
+
+    improved_text: str
+    model: str
+    quota_used: int = Field(default=0, ge=0)
+    quota_limit: int = Field(default=50, ge=0)
+    quota_remaining: int = Field(default=50, ge=0)
+
+
+class AIQuotaStatusResponse(BaseModel):
+    """Current UTC daily FinOps AI quota consumption and remaining allowance."""
+
+    used: int = Field(..., ge=0)
+    limit: int = Field(..., ge=0)
+    remaining: int = Field(..., ge=0)
+    configured: bool = Field(
+        default=False,
+        description="True when a Gemini API key is configured in runtime settings",
+    )
+
+
+class WineSuggestionPreviewRequest(BaseModel):
+    """Unsaved recipe draft payload to recalculate wine pairing live from tags/ingredients."""
+
+    recipe_slug: str = Field(default="")
+    title: str = Field(default="", max_length=300)
+    subtitle: str = Field(default="", max_length=1000)
+    category: str = Field(default="", max_length=120)
+    tags: list[str] = Field(default_factory=list)
+    ingredients: list[str] = Field(default_factory=list)
+
+
+class BundleImportResponse(BaseModel):
+    """Summary returned after restoring a portable .zip backup bundle."""
+
+    recipes_imported: int
+    utensils_imported: int
+    iterations_imported: int
+    imported_recipe_slugs: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+ImportConflictPolicy = Literal["rename", "overwrite", "skip"]
+ImportFormat = Literal["auto", "markdown", "yaml", "json", "jsonld"]
+
+
+class ImportDiagnostic(BaseModel):
+    """Field-level validation error or non-blocking warning for recipe imports."""
+
+    field: str
+    message: str
+    line: int | None = None
+
+
+class RecipeImportItemRequest(BaseModel):
+    """Single recipe document submitted to the unified import endpoint."""
+
+    content: str = Field(..., min_length=1, max_length=250_000)
+    filename: str = Field(default="", max_length=255)
+    format: ImportFormat = Field(default="auto")
+
+
+class RecipeImportRequest(BaseModel):
+    """Batch unified recipe import request supporting dry-run preview and conflict policy."""
+
+    items: list[RecipeImportItemRequest] = Field(..., min_length=1, max_length=50)
+    dry_run: bool = Field(default=True)
+    on_conflict: ImportConflictPolicy = Field(default="rename")
+
+
+class RecipeImportItemResult(BaseModel):
+    """Per-item validation, conflict resolution, and persistence result."""
+
+    index: int
+    filename: str
+    detected_format: str
+    status: Literal["valid", "imported", "overwritten", "renamed", "skipped", "error"]
+    slug: str = ""
+    resolved_slug: str = ""
+    conflict: bool = False
+    errors: list[ImportDiagnostic] = Field(default_factory=list)
+    warnings: list[ImportDiagnostic] = Field(default_factory=list)
+    recipe: Recipe | None = None
+
+
+class RecipeImportResponse(BaseModel):
+    """Aggregate summary returned by POST /api/recipes/import."""
+
+    dry_run: bool
+    on_conflict: ImportConflictPolicy
+    total: int
+    valid_count: int
+    imported_count: int
+    skipped_count: int
+    error_count: int
+    items: list[RecipeImportItemResult] = Field(default_factory=list)
+
+
+class PairingLinkListItem(BaseModel):
+    """Persisted link row joining enology.dishes and culinary.recipes."""
+
+    dish_slug: str
+    dish_name: str
+    dish_category: str
+    recipe_slug: str
+    recipe_title: str
+    is_primary: bool
+    match_source: str
+    confidence: float
+
+
+class PairingSyncResponse(BaseModel):
+    """Result of idempotent curated dish-to-recipe binding sync."""
+
+    created: int
+    total_links: int
+
+
+class LarderIngredientMatch(BaseModel):
+    """Ingredient-level pantry coverage entry matched against Larder-Ledger stock."""
+
+    recipe_ingredient: str
+    matched_item_slug: str | None = None
+    matched_item_name: str | None = None
+    expiring_soon: bool = False
+    status: Literal["covered_expiring", "covered", "missing"]
+
+
+class LarderFefoRecipeSuggestion(BaseModel):
+    """Ranked recipe matching Larder-Ledger stock and expiring FEFO lots."""
+
+    recipe_id: str
+    recipe_title: str
+    category: str
+    total_minutes: int
+    coverage_pct: float
+    matched_count: int
+    total_ingredients: int
+    expiring_matched_count: int
+    expiring_item_slugs: list[str] = Field(default_factory=list)
+    expiring_items_used: list[str] = Field(default_factory=list)
+    missing_ingredients: list[str] = Field(default_factory=list)
+    matched_ingredients: list[LarderIngredientMatch] = Field(default_factory=list)
+    score: float
+
+
+class LarderFefoSuggestionsResponse(BaseModel):
+    """Response for live FEFO (<48h) stock-coverage recipe suggestions."""
+
+    larder_online: bool
+    degraded: bool
+    error: str | None = None
+    min_coverage_pct: float
+    expiry_hours: int
+    require_expiring: bool
+    expiring_item_slugs: list[str] = Field(default_factory=list)
+    available_item_slugs: list[str] = Field(default_factory=list)
+    total_recipes_evaluated: int
+    suggestions: list[LarderFefoRecipeSuggestion] = Field(default_factory=list)
+
+
+class RecipeCookRequest(BaseModel):
+    """Command to log a cooked recipe event and optionally deduct Larder-Ledger stock."""
+
+    servings: float | None = Field(default=None, gt=0, le=500)
+    deduct_larder: bool = True
+    idempotency_key: str | None = Field(default=None, min_length=1, max_length=120)
+    notes: str = Field(default="", max_length=500)
+
+
+class CookedIngredientItem(BaseModel):
+    """Exploded and scaled ingredient line persisted inside culinary.recipe_cooked events."""
+
+    name: str
+    amount: float | None = None
+    unit: str
+    normalized_amount: float | None = None
+    normalized_unit: str
+    sources: list[str] = Field(default_factory=list)
+
+
+class LarderDeductionResult(BaseModel):
+    """Outcome for one ingredient consumption command sent to Larder-Ledger."""
+
+    ingredient_name: str
+    item_slug: str | None = None
+    requested_quantity: float | None = None
+    base_unit: str | None = None
+    status: Literal[
+        "consumed",
+        "replayed",
+        "skipped_insufficient_stock",
+        "skipped_unit_mismatch",
+        "skipped_unmatched",
+        "skipped_offline",
+        "error",
+    ]
+    idempotency_key: str | None = None
+    remaining_stock: float | None = None
+    detail: str = ""
+
+
+class RecipeCookResponse(BaseModel):
+    """Result returned by POST /api/recipes/{recipe_id}/cook."""
+
+    replayed: bool = False
+    event_id: str
+    event_type: str = "culinary.recipe_cooked"
+    recipe_id: str
+    recipe_title: str
+    servings: float
+    scale_factor: float
+    deduct_larder: bool
+    larder_online: bool
+    published: bool = False
+    ingredients_consumed: list[CookedIngredientItem] = Field(default_factory=list)
+    deductions: list[LarderDeductionResult] = Field(default_factory=list)
+    created_at: str

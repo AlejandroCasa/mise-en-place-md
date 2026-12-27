@@ -85,6 +85,24 @@ def full_client(
                     tasting_notes="Salino y cítrico",
                     tagline="Atlántico",
                 ),
+                DishRecord(
+                    slug="carrillera-iberica-estofada",
+                    name="Carrillera Ibérica Estofada",
+                    category="Carnes y Caza",
+                    description="Carrillera melosa",
+                    body=Decimal("8.50"),
+                    acidity=Decimal("6.50"),
+                    tannins=Decimal("7.50"),
+                    fruit=Decimal("8.00"),
+                    oak=Decimal("7.50"),
+                    suggested_wine_type="Red",
+                ),
+            ]
+        )
+        # Flush parent wines and dishes first because SQLite enforces FKs strictly now.
+        session.flush()
+        session.add_all(
+            [
                 CellarItemRecord(
                     id="cellar-1",
                     user_id="sommelier",
@@ -102,18 +120,6 @@ def full_client(
                     purchase_price_eur=Decimal("18.50"),
                     storage_location="Vinoteca B1",
                     notes="Servir frío",
-                ),
-                DishRecord(
-                    slug="carrillera-iberica-estofada",
-                    name="Carrillera Ibérica Estofada",
-                    category="Carnes y Caza",
-                    description="Carrillera melosa",
-                    body=Decimal("8.50"),
-                    acidity=Decimal("6.50"),
-                    tannins=Decimal("7.50"),
-                    fruit=Decimal("8.00"),
-                    oak=Decimal("7.50"),
-                    suggested_wine_type="Red",
                 ),
             ]
         )

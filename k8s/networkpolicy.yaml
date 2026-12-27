@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mise-en-place-md-zero-trust
+  labels:
+    app.kubernetes.io/name: mise-en-place-md
+    app.kubernetes.io/part-of: mise-en-place-md
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mise-en-place-md
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 5432

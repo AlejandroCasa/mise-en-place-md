@@ -4,15 +4,20 @@
 
 import * as api from "./api.js";
 import * as editor from "./editor.js";
+import * as filters from "./filters.js";
+import * as importer from "./importer.js";
+import * as modals from "./modals.js";
 import * as planner from "./planner.js";
+import * as recipeDetail from "./recipe-detail.js";
+import * as recipeList from "./recipe-list.js";
 import {
   computeScaleFactorFromBaseWeight,
   computeScaleFactorFromServings,
   extractSlugFromPath,
+  formatCookResultSummary,
   state,
 } from "./state.js";
 import * as timers from "./timers.js";
-import * as views from "./views.js";
 
 export async function loadInitialData(selectId = null) {
   try {
@@ -20,14 +25,14 @@ export async function loadInitialData(selectId = null) {
     state.allRecipes = data.recipes;
     state.utensilsCatalog = data.utensils;
   } catch {
-    views.renderErrorState("No se pudo conectar con la API de Atelier Culinario.");
+    recipeDetail.renderErrorState("No se pudo conectar con la API de Atelier Culinario.");
     return;
   }
 
-  views.updateUtensilHeaderCounter();
-  views.populateFilterDropdowns();
-  views.renderPantryQuickBar();
-  await views.applyFilters();
+  modals.updateUtensilHeaderCounter();
+  filters.populateFilterDropdowns();
+  filters.renderPantryQuickBar();
+  await filters.applyFilters();
 
   if (selectId && state.allRecipes.some((r) => r.id === selectId)) {
     selectRecipe(selectId, { pushHistory: false });
@@ -39,7 +44,7 @@ export async function loadInitialData(selectId = null) {
   } else if (state.filteredRecipes.length > 0) {
     selectRecipe(state.filteredRecipes[0].id, { pushHistory: false });
   } else {
-    views.renderEmptyState();
+    recipeDetail.renderEmptyState();
   }
 }
 
@@ -63,17 +68,20 @@ export function selectRecipe(recipeId, { pushHistory = true } = {}) {
     }
   }
 
-  views.renderRecipeList();
-  views.renderRecipeDetail(recipe);
+  recipeList.renderRecipeList();
+  recipeDetail.renderRecipeDetail(recipe);
   loadWineSuggestion(recipeId);
 }
 
-export async function loadWineSuggestion(recipeId) {
+export async function loadWineSuggestion(
+  recipeId,
+  { force = false, preferTags = false } = {}
+) {
   const slot = document.getElementById("vinum-pairing-slot");
   if (!slot) return;
 
-  if (state.wineSuggestionCache.has(recipeId)) {
-    views.renderWineSuggestionSlot(slot, state.wineSuggestionCache.get(recipeId));
+  if (!force && state.wineSuggestionCache.has(recipeId)) {
+    recipeDetail.renderWineSuggestionSlot(slot, state.wineSuggestionCache.get(recipeId));
     return;
   }
 
@@ -81,36 +89,39 @@ export async function loadWineSuggestion(recipeId) {
     <div class="vinum-strip">
       <div class="vinum-strip-header">
         <span class="vinum-heading"><span>Maridaje Vinum Pulse</span></span>
-        <span class="vinum-source-badge">Consultando bodega...</span>
+        <span class="vinum-source-badge">${force ? "Recalculando maridaje..." : "Consultando bodega..."}</span>
       </div>
     </div>
   `;
 
   try {
-    const res = await api.fetchWineSuggestion(recipeId);
+    const res = await api.fetchWineSuggestion(recipeId, { preferTags });
     if (!res.ok) {
       state.wineSuggestionCache.set(recipeId, null);
-      if (state.activeRecipeId === recipeId) views.renderWineSuggestionSlot(slot, null);
+      if (state.activeRecipeId === recipeId) recipeDetail.renderWineSuggestionSlot(slot, null);
       return;
     }
     const data = await res.json();
     state.wineSuggestionCache.set(recipeId, data);
     if (state.activeRecipeId === recipeId) {
-      views.renderWineSuggestionSlot(slot, data);
-      const costSlot = document.getElementById("recipe-costing-slot");
+      recipeDetail.renderWineSuggestionSlot(slot, data);
       const activeRecipe = state.allRecipes.find((r) => r.id === recipeId);
-      if (costSlot && activeRecipe) {
-        costSlot.innerHTML = views.renderCostingStripHtml(activeRecipe);
+      if (activeRecipe) {
+        recipeDetail.renderRecipeDetail(activeRecipe);
+        recipeDetail.renderWineSuggestionSlot(
+          document.getElementById("vinum-pairing-slot"),
+          data
+        );
       }
     }
   } catch {
-    if (state.activeRecipeId === recipeId) views.renderWineSuggestionSlot(slot, null);
+    if (state.activeRecipeId === recipeId) recipeDetail.renderWineSuggestionSlot(slot, null);
   }
 }
 
 function rerenderActiveRecipe() {
   const recipe = state.allRecipes.find((r) => r.id === state.activeRecipeId);
-  if (recipe) views.renderRecipeDetail(recipe);
+  if (recipe) recipeDetail.renderRecipeDetail(recipe);
 }
 
 async function saveQuickIteration(recipeId) {
@@ -141,14 +152,78 @@ async function saveQuickIteration(recipeId) {
   }
 }
 
+async function toggleRecipeTested(recipeId, nextTested) {
+  if (!recipeId) return;
+  const res = await api.setRecipeTested(recipeId, nextTested);
+  if (!res.ok) {
+    alert("No se pudo actualizar el estado de receta probada.");
+    return;
+  }
+  const updated = await res.json();
+  const idx = state.allRecipes.findIndex((r) => r.id === updated.id);
+  if (idx >= 0) {
+    state.allRecipes[idx] = updated;
+  }
+  await filters.applyFilters();
+  if (state.activeRecipeId === updated.id) {
+    recipeDetail.renderRecipeDetail(updated);
+    loadWineSuggestion(updated.id);
+  }
+}
+
+async function markActiveRecipeCooked(recipeId) {
+  const recipe = state.allRecipes.find((r) => r.id === recipeId);
+  if (!recipe) return;
+  const scaledServings = Math.max(0.1, Number(recipe.servings || 1) * Number(state.currentScaleFactor || 1));
+  const idempotencyKey = `ui-cook-${recipeId}-${Date.now()}`;
+  const res = await api.markRecipeCooked(recipeId, {
+    servings: Math.round(scaledServings * 100) / 100,
+    deductLarder: true,
+    idempotencyKey,
+  });
+  if (!res.ok) {
+    state.cookStatusBanner = {
+      recipeId,
+      tone: "warn",
+      message: "No se pudo registrar la cocción de la receta.",
+    };
+    rerenderActiveRecipe();
+    return;
+  }
+  const data = await res.json();
+  const summary = formatCookResultSummary(data);
+  state.cookStatusBanner = {
+    recipeId,
+    tone: summary.tone,
+    message: summary.message,
+  };
+  if (state.larderFefoActive) {
+    await filters.refreshLarderFefoSuggestions();
+    await filters.applyFilters();
+  }
+  rerenderActiveRecipe();
+}
+
+async function toggleLarderFefoFilter() {
+  state.larderFefoActive = !state.larderFefoActive;
+  if (state.larderFefoActive) {
+    await filters.refreshLarderFefoSuggestions();
+  } else {
+    state.larderFefoLoading = false;
+    state.larderFefoData = null;
+    filters.renderPantryQuickBar();
+  }
+  await filters.applyFilters();
+}
+
 async function quickToggleUtensilOwned(utensilId) {
   const item = state.utensilsCatalog.find((u) => u.id === utensilId);
   if (!item) return;
   item.owned = !item.owned;
   await api.saveUtensilsCatalog(state.utensilsCatalog);
-  views.updateUtensilHeaderCounter();
-  views.populateFilterDropdowns();
-  await views.applyFilters();
+  modals.updateUtensilHeaderCounter();
+  filters.populateFilterDropdowns();
+  await filters.applyFilters();
   rerenderActiveRecipe();
 }
 
@@ -157,10 +232,10 @@ async function toggleCatalogUtensilOwned(utensilId, isOwned) {
   if (!item) return;
   item.owned = isOwned;
   await api.saveUtensilsCatalog(state.utensilsCatalog);
-  views.updateUtensilHeaderCounter();
-  views.populateFilterDropdowns();
-  await views.applyFilters();
-  views.renderUtensilsCatalogModal();
+  modals.updateUtensilHeaderCounter();
+  filters.populateFilterDropdowns();
+  await filters.applyFilters();
+  modals.renderUtensilsCatalogModal();
   rerenderActiveRecipe();
 }
 
@@ -183,18 +258,18 @@ async function addNewCatalogUtensil() {
     specsEl.value = "";
     const utRes = await api.fetchUtensils();
     state.utensilsCatalog = await utRes.json();
-    views.updateUtensilHeaderCounter();
-    views.populateFilterDropdowns();
-    views.renderUtensilsCatalogModal();
+    modals.updateUtensilHeaderCounter();
+    filters.populateFilterDropdowns();
+    modals.renderUtensilsCatalogModal();
   }
 }
 
 async function deleteCatalogUtensil(utensilId) {
   state.utensilsCatalog = state.utensilsCatalog.filter((u) => u.id !== utensilId);
   await api.saveUtensilsCatalog(state.utensilsCatalog);
-  views.updateUtensilHeaderCounter();
-  views.populateFilterDropdowns();
-  views.renderUtensilsCatalogModal();
+  modals.updateUtensilHeaderCounter();
+  filters.populateFilterDropdowns();
+  modals.renderUtensilsCatalogModal();
 }
 
 async function saveRawMarkdownChanges() {
@@ -204,7 +279,7 @@ async function saveRawMarkdownChanges() {
   if (res.ok) {
     const updated = await res.json();
     state.wineSuggestionCache.delete(updated.id);
-    views.closeMarkdownModal();
+    modals.closeMarkdownModal();
     await loadInitialData(updated.id);
   } else {
     alert("Error al parsear el YAML Frontmatter del archivo Markdown.");
@@ -244,16 +319,16 @@ async function togglePantryTerm(term) {
   if (includeEl) {
     includeEl.value = Array.from(state.pantrySelection).join(", ");
   }
-  views.renderPantryQuickBar();
-  await views.applyFilters();
+  filters.renderPantryQuickBar();
+  await filters.applyFilters();
 }
 
 async function clearPantrySelection() {
   state.pantrySelection.clear();
   const includeEl = document.getElementById("filter-ing-include");
   if (includeEl) includeEl.value = "";
-  views.renderPantryQuickBar();
-  await views.applyFilters();
+  filters.renderPantryQuickBar();
+  await filters.applyFilters();
 }
 
 async function uploadQuickIterationPhoto(inputEl) {
@@ -305,7 +380,32 @@ async function handleClickAction(el) {
       await planner.runMenuPlan();
       break;
     case "copy-shopping-list":
-      await planner.copyMenuShoppingList();
+    case "copy-shopping-markdown":
+      await planner.copyMenuShoppingList("markdown");
+      break;
+    case "copy-shopping-whatsapp":
+      await planner.copyMenuShoppingList("whatsapp");
+      break;
+    case "toggle-pantry-item":
+      planner.toggleShoppingPantryItem(el.dataset.itemKey || "");
+      break;
+    case "clear-pantry-checked":
+      planner.clearShoppingPantryItems();
+      break;
+    case "open-bundle-modal":
+      await modals.openBundleModal();
+      break;
+    case "close-bundle-modal":
+      modals.closeBundleModal();
+      break;
+    case "download-bundle-zip":
+      await modals.downloadBundleZip();
+      break;
+    case "sync-pairing-links":
+      await modals.handleSyncPairingLinks();
+      break;
+    case "print-menu-card":
+      planner.printMenuServiceCard();
       break;
     case "open-cellar-modal":
       await planner.openCellarModal();
@@ -327,6 +427,30 @@ async function handleClickAction(el) {
     case "close-quick-capture":
       planner.closeQuickCaptureModal();
       break;
+    case "open-import-modal":
+      importer.openImportModal();
+      break;
+    case "close-import-modal":
+      importer.closeImportModal();
+      break;
+    case "import-load-demo":
+      await importer.loadDemoImportCard();
+      break;
+    case "import-download-demo":
+      await importer.downloadDemoImportCard();
+      break;
+    case "import-clear-files":
+      importer.clearImportFiles();
+      break;
+    case "import-validate":
+      await importer.runImportValidation();
+      break;
+    case "import-open-editor":
+      importer.openImportedDraftInEditor((draft) => editor.openDraftInEditor(draft));
+      break;
+    case "import-commit":
+      await importer.commitRecipeImport((id) => loadInitialData(id));
+      break;
     case "quick-capture-preview":
       await submitQuickCapture(false);
       break;
@@ -336,14 +460,17 @@ async function handleClickAction(el) {
     case "toggle-pantry-chip":
       await togglePantryTerm(el.dataset.term || "");
       break;
+    case "toggle-larder-fefo":
+      await toggleLarderFefoFilter();
+      break;
     case "clear-pantry-chips":
       await clearPantrySelection();
       break;
     case "open-utensils-modal":
-      views.openUtensilsModal();
+      modals.openUtensilsModal();
       break;
     case "close-utensils-modal":
-      views.closeUtensilsModal();
+      modals.closeUtensilsModal();
       break;
     case "add-catalog-utensil":
       await addNewCatalogUtensil();
@@ -384,28 +511,67 @@ async function handleClickAction(el) {
         parseInt(el.dataset.index || "-1", 10)
       );
       break;
+    case "editor-toggle-technique":
+      editor.editorToggleTechnique(el.dataset.technique || "");
+      break;
+    case "editor-add-custom-technique":
+      editor.editorAddCustomTechnique();
+      break;
+    case "editor-set-allergen":
+      editor.editorSetAllergenOverride(
+        el.dataset.allergenCode || "",
+        el.dataset.allergenMode || "auto"
+      );
+      break;
+    case "improve-text-ai":
+      await editor.improveEditorFieldWithAI(el.dataset.aiField || "subtitle", el);
+      break;
+    case "editor-recalculate-wine":
+      await editor.recalculateEditorWinePreview(el);
+      break;
+    case "recalculate-wine-suggestion": {
+      const targetId = el.dataset.recipeId || state.activeRecipeId || "";
+      if (targetId) {
+        state.wineSuggestionCache.delete(targetId);
+        await loadWineSuggestion(targetId, { force: true, preferTags: true });
+      }
+      break;
+    }
+    case "toggle-tested":
+      await toggleRecipeTested(
+        el.dataset.recipeId || "",
+        el.dataset.tested === "true"
+      );
+      break;
+    case "cook-recipe":
+      await markActiveRecipeCooked(el.dataset.recipeId || "");
+      break;
     case "reset-filters":
-      await views.resetAllFilters();
+      await filters.resetAllFilters();
       break;
     case "select-recipe":
       selectRecipe(el.dataset.recipeId || "");
       break;
     case "open-markdown":
-      await views.openMarkdownModal(el.dataset.recipeId || "");
+      await modals.openMarkdownModal(el.dataset.recipeId || "");
+      break;
+    case "export-jsonld":
+      await modals.downloadRecipeJsonLd(el.dataset.recipeId || "");
       break;
     case "close-markdown-modal":
-      views.closeMarkdownModal();
+      modals.closeMarkdownModal();
       break;
     case "download-markdown":
-      views.downloadRawMarkdown();
+      modals.downloadRawMarkdown();
       break;
     case "copy-markdown":
-      await views.copyRawMarkdown();
+      await modals.copyRawMarkdown();
       break;
     case "save-markdown":
       await saveRawMarkdownChanges();
       break;
     case "print-sheet":
+      document.body.dataset.printTarget = "recipe";
       window.print();
       break;
     case "duplicate-recipe":
@@ -477,7 +643,7 @@ async function handleChangeAction(el) {
   const action = el.dataset.changeAction;
   switch (action) {
     case "apply-filters":
-      await views.applyFilters();
+      await filters.applyFilters();
       break;
     case "scale-servings": {
       const factor = computeScaleFactorFromServings(
@@ -516,6 +682,18 @@ async function handleChangeAction(el) {
     case "upload-quick-it-photo":
       await uploadQuickIterationPhoto(el);
       break;
+    case "import-bundle-zip":
+      await modals.handleBundleZipImport(el, () => loadInitialData());
+      break;
+    case "import-select-files":
+      await importer.handleImportFilesSelected(el);
+      break;
+    case "import-format-change":
+      state.importFormat = el.value || "auto";
+      break;
+    case "import-conflict-change":
+      state.importConflictPolicy = el.value || "rename";
+      break;
     case "menu-course-recipe":
       planner.updateMenuCourseField(
         parseInt(el.dataset.index || "-1", 10),
@@ -550,11 +728,13 @@ function setupEventDelegation() {
 
     if (target.matches("[data-backdrop-close]")) {
       const modalId = target.dataset.backdropClose;
-      if (modalId === "utensils-modal") views.closeUtensilsModal();
-      if (modalId === "markdown-modal") views.closeMarkdownModal();
+      if (modalId === "utensils-modal") modals.closeUtensilsModal();
+      if (modalId === "markdown-modal") modals.closeMarkdownModal();
       if (modalId === "cellar-modal") planner.closeCellarModal();
       if (modalId === "menu-planner-modal") planner.closeMenuPlannerModal();
       if (modalId === "quick-capture-modal") planner.closeQuickCaptureModal();
+      if (modalId === "bundle-modal") modals.closeBundleModal();
+      if (modalId === "import-recipe-modal") importer.closeImportModal();
       return;
     }
 
@@ -568,7 +748,7 @@ function setupEventDelegation() {
     const target = event.target;
     if (!(target instanceof HTMLElement)) return;
     if (target.dataset.inputAction === "apply-filters") {
-      views.scheduleApplyFilters();
+      filters.scheduleApplyFilters();
       return;
     }
     if (target.dataset.editorCollection) {
@@ -595,7 +775,7 @@ function setupEventDelegation() {
       (event) => {
         const target = event.target;
         if (target instanceof HTMLDetailsElement && target.dataset.category) {
-          views.handleCategoryToggle(target, target.dataset.category);
+          recipeList.handleCategoryToggle(target, target.dataset.category);
         }
       },
       true
@@ -615,11 +795,13 @@ function setupKeyboardShortcuts() {
     }
 
     if (event.key === "Escape") {
-      views.closeUtensilsModal();
-      views.closeMarkdownModal();
+      modals.closeUtensilsModal();
+      modals.closeMarkdownModal();
       planner.closeCellarModal();
       planner.closeMenuPlannerModal();
       planner.closeQuickCaptureModal();
+      modals.closeBundleModal();
+      importer.closeImportModal();
       return;
     }
 
@@ -638,6 +820,7 @@ function setupKeyboardShortcuts() {
 document.addEventListener("DOMContentLoaded", async () => {
   setupEventDelegation();
   setupKeyboardShortcuts();
+  importer.setupImportDropzone();
   const deepLinkSlug = extractSlugFromPath(window.location.pathname);
   await loadInitialData(deepLinkSlug);
 });
@@ -647,4 +830,8 @@ window.addEventListener("popstate", () => {
   if (slug && state.allRecipes.some((r) => r.id === slug)) {
     selectRecipe(slug, { pushHistory: false });
   }
+});
+
+window.addEventListener("afterprint", () => {
+  delete document.body.dataset.printTarget;
 });

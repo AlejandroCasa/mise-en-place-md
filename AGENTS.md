@@ -23,8 +23,9 @@ Inherits global CTO governance from `c:/Workspace/AGENTS.md`.
 2. **Formatting, Import Sorting & Linting**: `wsl bash -lc "uv run ruff check . && uv run ruff format --check ."`
 3. **Static Type Check**: `wsl bash -lc "uv run mypy app tests"`
 4. **Security SAST & Dependency Audit**: `wsl bash -lc "uv run bandit -c pyproject.toml -r app/ && uv run pip-audit"`
-5. **Test Suite & Coverage (`>= 85%`, `0` warnings)**: `wsl bash -lc "uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=85"`
-6. **Container Build**: `wsl bash -lc "docker build -t mise-en-place-md:latest ."`
+5. **Test Suite & Coverage (`>= 90%`, `0` warnings)**: `wsl bash -lc "uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=90"`
+6. **Frontend Unit Suite (`node --test`)**: `wsl bash -lc "node --test tests/frontend/frontend.test.mjs"`
+7. **Container Build**: `wsl bash -lc "docker build -t mise-en-place-md:latest ."`
 
 ## 3. Obsidian Knowledge Links
 - **Project Hub**: `c:/Workspace/docs/Proyectos/Mise-en-Place-MD.md` (`[[Mise-en-Place-MD]]`)

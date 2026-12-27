@@ -222,6 +222,8 @@ button {
   letter-spacing: -0.02em;
   color: var(--ink-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-divider {
@@ -1954,26 +1956,362 @@ body.kitchen-mode .preset-btn {
   }
 }
 
-/* Print Stylesheet (Clean Kitchen Specification Printout) */
+/* Editorial A4 Printable Kitchen Sheet & Multi-Course Mise en Place Card */
+.a4-print-sheet,
+.print-menu-card-host {
+  display: none;
+}
+
 @media print {
-  .no-print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm 14mm;
+  }
+
+  .no-print,
+  header.atelier-header,
+  .recipe-rail,
+  .timers-dock,
+  .modal-backdrop,
+  .screen-only-sheet {
     display: none !important;
   }
+
   body {
     background: #ffffff !important;
-    color: #000000 !important;
+    color: #11161a !important;
+    font-size: 10.5pt;
+    line-height: 1.42;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
-  .workbench-shell {
-    display: block;
-  }
+
+  .workbench-shell,
   .detail-workspace {
+    display: block !important;
     padding: 0 !important;
+    margin: 0 !important;
     background: #ffffff !important;
+    max-width: 100% !important;
   }
-  .scaler-instrument {
-    background: #f5f5f5 !important;
-    color: #000000 !important;
-    border: 1px solid #cccccc;
+
+  body:not([data-print-target="menu"]) .print-only-recipe {
+    display: block !important;
+  }
+
+  body:not([data-print-target="menu"]) .print-menu-card-host {
+    display: none !important;
+  }
+
+  body[data-print-target="menu"] .print-only-recipe {
+    display: none !important;
+  }
+
+  body[data-print-target="menu"] .print-menu-card-host,
+  body[data-print-target="menu"] .print-only-menu {
+    display: block !important;
+  }
+
+  .a4-print-sheet {
+    width: 100%;
+    color: #11161a;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .a4-print-sheet h1,
+  .a4-print-sheet h2,
+  .a4-print-sheet h3,
+  .print-section-title {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .print-block,
+  .print-ccp-box,
+  .print-step-card,
+  .print-subrecipe-card,
+  .print-checklist-group,
+  .print-timeline-row,
+  .print-course-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-header {
+    border-bottom: 1.5px solid #11161a;
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+  }
+
+  .print-kicker-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 8.5pt;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #424f59;
+    margin-bottom: 4px;
+  }
+
+  .print-title {
+    font-family: var(--font-serif);
+    font-size: 20pt;
+    font-weight: 600;
+    line-height: 1.15;
+    color: #11161a;
+  }
+
+  .print-subtitle {
+    font-family: var(--font-serif);
+    font-style: italic;
+    font-size: 10.5pt;
+    color: #424f59;
+    margin-top: 3px;
+  }
+
+  .print-telemetry-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 7px;
+    padding-top: 6px;
+    border-top: 1px solid #d0d7de;
+    font-size: 8.5pt;
+    color: #11161a;
+  }
+
+  .print-wine-line {
+    margin-top: 5px;
+    font-size: 9pt;
+    color: #6b1d2b;
+  }
+
+  .print-section-title {
+    font-family: var(--font-mono);
+    font-size: 9pt;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    border-bottom: 1px solid #11161a;
+    padding-bottom: 3px;
+    margin-bottom: 6px;
+    color: #11161a;
+  }
+
+  .print-ccp-box {
+    border: 1.5px solid #c43b2b;
+    background-color: #fdf3f2;
+    border-radius: 4px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+  }
+
+  .print-ccp-title {
+    color: #a12618;
+    border-bottom-color: rgba(196, 59, 43, 0.35);
+  }
+
+  .print-ccp-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+
+  .print-ccp-item {
+    font-size: 9pt;
+  }
+
+  .print-ccp-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .print-temp-pill {
+    font-size: 8.5pt;
+    font-weight: 700;
+    color: #a12618;
+    border: 1px solid rgba(196, 59, 43, 0.45);
+    padding: 0 5px;
+    border-radius: 3px;
+  }
+
+  .print-ccp-meta {
+    font-size: 8.5pt;
+    color: #424f59;
+  }
+
+  .print-columns {
+    display: grid;
+    grid-template-columns: 38% 60%;
+    gap: 2%;
+    align-items: start;
+    margin-bottom: 10px;
+  }
+
+  .print-group-title {
+    font-family: var(--font-mono);
+    font-size: 8.5pt;
+    text-transform: uppercase;
+    color: #1b56a8;
+    margin: 6px 0 3px;
+  }
+
+  .print-checklist {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .print-check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 3px 0;
+    border-bottom: 1px solid #e6ebee;
+    font-size: 9pt;
+  }
+
+  .print-checkbox {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border: 1px solid #11161a;
+    border-radius: 2px;
+    margin-top: 2px;
+    flex-shrink: 0;
+  }
+
+  .print-check-name {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .print-check-note {
+    font-size: 8.5pt;
+    color: #424f59;
+  }
+
+  .print-check-qty {
+    white-space: nowrap;
+    font-size: 8.5pt;
+    font-weight: 600;
+  }
+
+  .print-pct {
+    color: #1b56a8;
+    font-weight: 500;
+  }
+
+  .print-steps-list {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .print-step-card {
+    border-bottom: 1px solid #e6ebee;
+    padding-bottom: 6px;
+  }
+
+  .print-step-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 9.5pt;
+  }
+
+  .print-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border: 1px solid #11161a;
+    border-radius: 50%;
+    font-size: 8pt;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .print-step-badges {
+    margin-left: auto;
+    font-size: 8.5pt;
+    color: #424f59;
+  }
+
+  .print-step-body {
+    font-size: 9pt;
+    color: #11161a;
+    margin-top: 2px;
+  }
+
+  .print-step-pcc {
+    margin-top: 3px;
+    padding: 3px 6px;
+    border-left: 2px solid #c43b2b;
+    background-color: #fdf3f2;
+    font-size: 8.5pt;
+  }
+
+  .print-subrecipes-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .print-subrecipe-card {
+    border: 1px solid #d0d7de;
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+
+  .print-subrecipe-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 9pt;
+    margin-bottom: 4px;
+  }
+
+  .print-timeline-list,
+  .print-courses-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .print-timeline-row,
+  .print-course-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 0;
+    border-bottom: 1px solid #e6ebee;
+    font-size: 9pt;
+  }
+
+  .print-timeline-row {
+    justify-content: flex-start;
+  }
+
+  .print-timeline-offset {
+    min-width: 82px;
+    font-weight: 700;
+    color: #1b56a8;
+    font-size: 8.5pt;
+  }
+
+  .print-notes-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 8px;
   }
 }
 
@@ -2320,4 +2658,794 @@ body.kitchen-mode #recipe-costing-slot {
   .rd-compare-grid {
     grid-template-columns: 1fr;
   }
+}
+
+
+/* ==========================================================================
+   Canonical Technique Chips, AI Improve Button & Chef-Tested Badges
+   ========================================================================== */
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.field-label-row .field-label {
+  margin-bottom: 0;
+}
+
+.btn-ai-improve {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong, #d6d3cd);
+  background: var(--surface-elevated, #ffffff);
+  color: var(--accent, #1d4ed8);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.btn-ai-improve:hover:not(:disabled) {
+  background: rgba(29, 78, 216, 0.08);
+  border-color: var(--accent, #1d4ed8);
+}
+
+.btn-ai-improve:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.tech-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tech-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline-strong, #d6d3cd);
+  background: var(--surface, #faf9f7);
+  color: var(--ink-secondary, #4b5563);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.tech-chip:hover {
+  border-color: var(--accent, #1d4ed8);
+  color: var(--ink-primary, #111827);
+}
+
+.tech-chip.is-active {
+  background: var(--accent, #1d4ed8);
+  border-color: var(--accent, #1d4ed8);
+  color: #ffffff;
+}
+
+.meta-pill-tested {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.28);
+  font-weight: 600;
+}
+
+.btn-tested-active {
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.35);
+}
+
+.btn-tested-active:hover {
+  background: rgba(22, 163, 74, 0.2);
+}
+
+.editor-wine-preview {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid rgba(114, 47, 55, 0.22);
+  background: rgba(114, 47, 55, 0.05);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-primary, #111827);
+}
+
+/* ==========================================================================
+   W50 P1: EU-14 Allergens, Substitutions, Aisle Shopping & Zip Bundle Modal
+   ========================================================================== */
+
+.sheet-allergens {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.allergen-kicker {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-tertiary);
+  margin-right: 2px;
+}
+
+.allergen-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background-color: rgba(180, 83, 9, 0.09);
+  color: #92400e;
+  border: 1px solid rgba(180, 83, 9, 0.28);
+}
+
+.allergen-pill-dag {
+  background-color: rgba(27, 86, 168, 0.08);
+  color: var(--flame-blue);
+  border-color: var(--flame-blue-border);
+}
+
+.allergen-pill-manual {
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+  border-color: var(--thermal-border);
+}
+
+.allergen-pill-clear {
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+  border-color: var(--ready-border);
+}
+
+.allergen-override-note {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+  font-style: italic;
+}
+
+.substitution-guide {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--steel-canvas);
+}
+
+.substitution-summary {
+  list-style: none;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.substitution-summary::-webkit-details-marker {
+  display: none;
+}
+
+.substitution-list {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--hairline-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.substitution-row {
+  padding-top: 8px;
+  border-bottom: 1px solid var(--hairline-soft);
+  padding-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.substitution-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.substitution-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+}
+
+.substitution-alt {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.substitution-note {
+  font-size: 11.5px;
+  color: var(--ink-tertiary);
+}
+
+.allergen-override-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 6px;
+}
+
+.allergen-override-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--steel-canvas);
+}
+
+.allergen-mode-group {
+  display: inline-flex;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.allergen-mode-btn {
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink-tertiary);
+  background-color: var(--pass-surface);
+}
+
+.allergen-mode-btn.is-active {
+  background-color: var(--graphite-panel);
+  color: #ffffff;
+}
+
+.allergen-mode-btn.is-include {
+  background-color: var(--thermal-red);
+  color: #ffffff;
+}
+
+.allergen-mode-btn.is-exclude {
+  background-color: var(--ready-green);
+  color: #ffffff;
+}
+
+.menu-allergen-banner {
+  padding: 12px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--steel-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.menu-allergen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.menu-allergen-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.menu-course-allergens-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--hairline-soft);
+  padding-top: 6px;
+}
+
+.menu-course-allergen-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.aisle-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aisle-group {
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  background-color: var(--pass-surface);
+}
+
+.aisle-heading {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--flame-blue);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--hairline-soft);
+  margin-bottom: 4px;
+}
+
+.print-allergen-line {
+  margin-top: 4px;
+  font-size: 8.5pt;
+  color: #424f59;
+}
+
+.bundle-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.bundle-card {
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--steel-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.bundle-status-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--flame-blue-border);
+  background-color: var(--flame-blue-tint);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.bundle-links-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.bundle-link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline-soft);
+  background-color: var(--pass-surface);
+}
+
+@media (max-width: 720px) {
+  .bundle-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ai-quota-pill {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  border: 1px solid var(--hairline);
+}
+
+.ai-quota-pill.is-ok {
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+  border-color: var(--ready-border);
+}
+
+.ai-quota-pill.is-low {
+  background-color: var(--flame-blue-tint);
+  color: var(--flame-blue);
+  border-color: var(--flame-blue-border);
+}
+
+.ai-quota-pill.is-exhausted {
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+  border-color: var(--thermal-border);
+}
+
+.ai-quota-pill.is-unconfigured {
+  background-color: var(--recessed-well);
+  color: var(--ink-tertiary);
+}
+
+.pantry-fefo-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pantry-fefo-btn {
+  width: 100%;
+  border: 1px solid var(--ready-border);
+  background-color: var(--pass-surface);
+  color: var(--ready-green);
+  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.pantry-fefo-btn.is-active {
+  background-color: var(--ready-tint);
+  border-color: var(--ready-green);
+}
+
+.pantry-fefo-status {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 4px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  background-color: var(--pass-surface);
+  color: var(--ink-secondary);
+}
+
+.pantry-fefo-status.is-online {
+  border-color: var(--ready-border);
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+}
+
+.pantry-fefo-status.is-degraded {
+  border-color: var(--thermal-border);
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+}
+
+.pantry-fefo-expiring {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.meta-pill-fefo {
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+  border: 1px solid var(--ready-border);
+}
+
+.cook-status-banner {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  border: 1px solid var(--ready-border);
+  background-color: var(--ready-tint);
+  color: var(--ready-green);
+}
+
+.cook-status-banner.is-warn {
+  border-color: var(--thermal-border);
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+}
+
+/* ============================================================================
+   Unified Recipe Importer Modal ("Acero & Mesa de Pase")
+   ============================================================================ */
+.import-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.import-toolbar-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.import-toolbar-selects {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.import-toolbar-selects .control-select {
+  width: auto;
+  min-width: 150px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.import-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.import-dropzone {
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--steel-canvas);
+  overflow: hidden;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+
+.import-dropzone.is-dragover {
+  border-color: var(--flame-blue);
+  background-color: var(--flame-blue-tint);
+}
+
+.import-files-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--hairline);
+  background-color: var(--steel-canvas);
+}
+
+.import-drop-hint {
+  font-size: 12px;
+  color: var(--ink-tertiary);
+}
+
+.import-files-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.import-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--flame-blue-border);
+  background-color: var(--pass-surface);
+  color: var(--flame-blue);
+  font-size: 11.5px;
+}
+
+.import-textarea {
+  min-height: 210px;
+  max-height: 300px;
+  resize: vertical;
+  padding: 14px 16px;
+  font-size: 12px;
+}
+
+.import-preview-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-preview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-preview-empty {
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--steel-canvas);
+  font-size: 12.5px;
+  color: var(--ink-tertiary);
+}
+
+.import-status-banner {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--flame-blue-border);
+  background-color: var(--flame-blue-tint);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.import-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.import-summary-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.import-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-item-card {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background-color: var(--pass-surface);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.import-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.import-item-ident {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  color: var(--ink-secondary);
+}
+
+.import-item-filename {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.import-slug-label {
+  font-size: 11px;
+  color: var(--ink-tertiary);
+}
+
+.import-item-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.import-diagnostic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-error-row,
+.import-warn-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.import-error-row {
+  border: 1px solid var(--thermal-border);
+  background-color: var(--thermal-tint);
+  color: var(--thermal-red);
+}
+
+.import-warn-row {
+  border: 1px solid var(--flame-blue-border);
+  background-color: var(--flame-blue-tint);
+  color: var(--flame-blue);
+}
+
+.import-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.import-diag-field {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.import-diag-line {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  opacity: 0.9;
+}
+
+.import-diag-msg {
+  color: var(--ink-primary);
+  line-height: 1.4;
+}
+
+.import-recipe-summary {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.import-recipe-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.import-recipe-title {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.import-recipe-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.import-recipe-allergens {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.import-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
 }

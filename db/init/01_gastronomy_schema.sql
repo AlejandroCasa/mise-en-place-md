@@ -1,10 +1,12 @@
 -- Shared Gastronomy Ecosystem Schema (PostgreSQL 16+)
--- Bounded Contexts: culinary (Mise en Place MD), enology (Vinum Pulse), pairing (Bridge)
+-- Bounded Contexts: culinary (Mise en Place MD), enology (Vinum Pulse), pairing (Bridge), inventory (Larder-Ledger)
 -- Follows ADR-0030 & PostgreSQL best practices (IDENTITY PKs, numeric money, explicit FK indexes, GIN)
 
 CREATE SCHEMA IF NOT EXISTS culinary;
 CREATE SCHEMA IF NOT EXISTS enology;
 CREATE SCHEMA IF NOT EXISTS pairing;
+-- Reserved empty schema; Larder-Ledger Alembic migrations own all inventory.* tables (zero cross-schema FKs).
+CREATE SCHEMA IF NOT EXISTS inventory;
 
 -- =============================================================================
 -- 1. CULINARY SCHEMA (Owned by Mise en Place MD)
@@ -17,6 +19,7 @@ CREATE TABLE IF NOT EXISTS culinary.recipes (
     subtitle        text NOT NULL DEFAULT '',
     category        text NOT NULL DEFAULT 'Principal',
     is_subrecipe    boolean NOT NULL DEFAULT false,
+    tested          boolean NOT NULL DEFAULT false,
     difficulty      smallint NOT NULL DEFAULT 3 CHECK (difficulty BETWEEN 1 AND 5),
     rating          numeric(3, 2) NOT NULL DEFAULT 0.00 CHECK (rating BETWEEN 0 AND 5),
     servings        numeric(8, 2) NOT NULL DEFAULT 4.00 CHECK (servings > 0),
@@ -35,6 +38,7 @@ CREATE TABLE IF NOT EXISTS culinary.recipes (
     chef_notes      text NOT NULL DEFAULT '',
     cover_photo_url text NOT NULL DEFAULT '',
     gallery         jsonb NOT NULL DEFAULT '[]'::jsonb,
+    allergen_overrides jsonb NOT NULL DEFAULT '{}'::jsonb,
     search_tsv      tsvector GENERATED ALWAYS AS (
         to_tsvector(
             'spanish',
@@ -87,6 +91,23 @@ CREATE TABLE IF NOT EXISTS culinary.recipe_utensils (
     PRIMARY KEY (recipe_id, utensil_id)
 );
 
+CREATE TABLE IF NOT EXISTS culinary.ai_daily_quota (
+    usage_date    date PRIMARY KEY,
+    request_count integer NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+    updated_at    timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS culinary.outbox_events (
+    id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    event_id        text NOT NULL UNIQUE,
+    event_type      text NOT NULL,
+    aggregate_id    text NOT NULL,
+    idempotency_key text UNIQUE,
+    payload         jsonb NOT NULL DEFAULT '{}'::jsonb,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    published_at    timestamptz
+);
+
 -- =============================================================================
 -- 2. ENOLOGY SCHEMA (Owned by Vinum Pulse)
 -- =============================================================================
@@ -99,7 +120,7 @@ CREATE TABLE IF NOT EXISTS enology.wines (
     appellation           text NOT NULL,
     country               text NOT NULL DEFAULT 'España',
     classification        text NOT NULL DEFAULT 'D.O.',
-    wine_type             text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose')),
+    wine_type             text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth')),
     vintage               smallint NOT NULL CHECK (vintage BETWEEN 1900 AND 2100),
     price_eur             numeric(10, 2) NOT NULL CHECK (price_eur > 0),
     serving_temp_c        numeric(4, 1) NOT NULL,
@@ -132,7 +153,7 @@ CREATE TABLE IF NOT EXISTS enology.dishes (
     tannins             numeric(4, 2) NOT NULL CHECK (tannins BETWEEN 1 AND 10),
     fruit               numeric(4, 2) NOT NULL CHECK (fruit BETWEEN 1 AND 10),
     oak                 numeric(4, 2) NOT NULL CHECK (oak BETWEEN 1 AND 10),
-    suggested_wine_type text CHECK (suggested_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose'))
+    suggested_wine_type text CHECK (suggested_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth'))
 );
 
 CREATE TABLE IF NOT EXISTS enology.cellar_items (
@@ -162,7 +183,7 @@ CREATE TABLE IF NOT EXISTS pairing.dish_recipe_links (
 
 CREATE TABLE IF NOT EXISTS pairing.recipe_sensory_profiles (
     recipe_id          bigint PRIMARY KEY REFERENCES culinary.recipes(id) ON DELETE CASCADE,
-    dominant_wine_type text NOT NULL CHECK (dominant_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose')),
+    dominant_wine_type text NOT NULL CHECK (dominant_wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth')),
     body               numeric(4, 2) CHECK (body BETWEEN 1 AND 10),
     acidity            numeric(4, 2) CHECK (acidity BETWEEN 1 AND 10),
     tannins            numeric(4, 2) CHECK (tannins BETWEEN 1 AND 10),
@@ -174,7 +195,7 @@ CREATE TABLE IF NOT EXISTS pairing.recipe_sensory_profiles (
 CREATE TABLE IF NOT EXISTS pairing.tag_wine_affinity (
     id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     keyword   text NOT NULL,
-    wine_type text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose')),
+    wine_type text NOT NULL CHECK (wine_type IN ('Red', 'White', 'Sparkling', 'Fortified', 'Rose', 'Vermouth')),
     weight    numeric(4, 2) NOT NULL DEFAULT 1.00 CHECK (weight > 0),
     UNIQUE (keyword, wine_type)
 );
@@ -188,6 +209,11 @@ CREATE INDEX IF NOT EXISTS ix_recipe_subrecipes_child_id   ON culinary.recipe_su
 CREATE INDEX IF NOT EXISTS ix_recipe_utensils_utensil_id   ON culinary.recipe_utensils (utensil_id);
 CREATE INDEX IF NOT EXISTS ix_recipes_search_tsv           ON culinary.recipes USING gin (search_tsv);
 CREATE INDEX IF NOT EXISTS ix_recipes_tags                 ON culinary.recipes USING gin (tags);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_event_type     ON culinary.outbox_events (event_type);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_aggregate_id   ON culinary.outbox_events (aggregate_id);
+CREATE INDEX IF NOT EXISTS ix_outbox_events_pending
+    ON culinary.outbox_events (created_at)
+    WHERE published_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS ix_wines_type_price             ON enology.wines (wine_type, price_eur);
 CREATE INDEX IF NOT EXISTS ix_wines_country_type_price     ON enology.wines (country, wine_type, price_eur);

@@ -18,6 +18,8 @@ export const ICONS = {
   plus: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
   arrowRight: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`,
   upload: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>`,
+  download: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>`,
+  fileText: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>`,
   book: `<svg class="icon icon-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13Z"/><path d="M4 18.5A2.5 2.5 0 0 1 6.5 16H20"/></svg>`,
   chevronRight: `<svg class="icon icon-sm category-group-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`,
   chevronLeft: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`,
@@ -26,7 +28,56 @@ export const ICONS = {
   zap: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>`,
   sun: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`,
   compare: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M12 2v20"/></svg>`,
+  sparkles: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="M19 3v4M17 5h4M5 17v4M3 19h4"/></svg>`,
+  refresh: `<svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`,
 };
+
+// Canonical culinary techniques taxonomy (mirrors app/techniques.py)
+export const CANONICAL_TECHNIQUES = [
+  "Sous-vide / Baja temperatura",
+  "Cocción lenta (Slow Cooker)",
+  "Braseado / Estofado",
+  "Confitado",
+  "Sellado / Maillard",
+  "Asado / Horno",
+  "Brasa / Parrilla",
+  "Salteado / Wok",
+  "Fritura",
+  "Escalfado / Baño María",
+  "Vapor / Blanqueado",
+  "Hervor suave / Extracción",
+  "Reducción / Glaseado",
+  "Desglasado",
+  "Emulsión",
+  "Clarificado / Decantación",
+  "Infusión / Maceración",
+  "Marinado / Curado",
+  "Fermentación / Masa madre",
+  "Autólisis / Amasado",
+  "Ahumado",
+  "Caramelizado / Soplete",
+  "Mantecado / Ligado",
+  "Nacrado / Sofrito",
+  "Corte de precisión",
+  "Choque térmico / Reposo",
+];
+
+// Standard culinary measurement units for ingredients and sub-recipes
+export const CANONICAL_UNITS = [
+  "g",
+  "kg",
+  "ml",
+  "cl",
+  "l",
+  "ud",
+  "dientes",
+  "hojas",
+  "ramas",
+  "cda",
+  "cdta",
+  "pizca",
+  "c/s",
+];
 
 // Canonical Vinum Pulse culinary section order (+ Atelier bases/bakery)
 export const CANONICAL_CATEGORY_ORDER = [

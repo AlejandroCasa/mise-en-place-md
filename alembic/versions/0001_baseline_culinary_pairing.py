@@ -203,6 +203,7 @@ _POSTGRES_DOWNGRADE_STATEMENTS: tuple[str, ...] = (
 )
 
 _MANAGED_TABLE_DROP_ORDER: tuple[str, ...] = (
+    "ai_daily_quota",
     "tag_wine_affinity",
     "recipe_sensory_profiles",
     "dish_recipe_links",

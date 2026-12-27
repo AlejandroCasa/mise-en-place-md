@@ -32,8 +32,22 @@ export const state = {
   menuPlanCourses: [],
   menuPlanServiceTime: "21:00",
   menuPlanResult: null,
+  pantryCheckedKeys: new Set(),
+  pairingLinks: [],
+  bundleStatusMessage: "",
   iterationCompareA: 0,
   iterationCompareB: 1,
+  aiQuota: null,
+  larderFefoActive: false,
+  larderFefoLoading: false,
+  larderFefoData: null,
+  cookStatusBanner: null,
+  importItems: [],
+  importFormat: "auto",
+  importConflictPolicy: "rename",
+  importPreview: null,
+  importLoading: false,
+  importStatusMessage: "",
 };
 
 export function extractSlugFromPath(pathname) {
@@ -78,10 +92,13 @@ export function buildRecipeQueryParams(filters = {}) {
   const q = (filters.q || "").trim();
   if (q) params.set("q", q);
   if (filters.cookableToday) params.set("cookable", "true");
+  if (filters.testedOnly) params.set("tested", "true");
   const ingInclude = (filters.ingInclude || "").trim();
   if (ingInclude) params.set("ing_include", ingInclude);
   const ingExclude = (filters.ingExclude || "").trim();
   if (ingExclude) params.set("ing_exclude", ingExclude);
+  const excludeAllergen = (filters.excludeAllergen || "").trim();
+  if (excludeAllergen) params.set("exclude_allergen", excludeAllergen);
   if (filters.category) params.set("category", filters.category);
   if (filters.subType === "main") params.set("is_subrecipe", "false");
   else if (filters.subType === "sub") params.set("is_subrecipe", "true");
@@ -95,6 +112,7 @@ export function buildRecipeQueryParams(filters = {}) {
 export function filterAndSortRecipes(recipes, filters, utensils = state.utensilsCatalog) {
   const q = (filters.q || "").trim().toLowerCase();
   const cookableToday = Boolean(filters.cookableToday);
+  const testedOnly = Boolean(filters.testedOnly);
   const includeTerms = (filters.ingInclude || "")
     .toLowerCase()
     .split(",")
@@ -105,6 +123,7 @@ export function filterAndSortRecipes(recipes, filters, utensils = state.utensils
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+  const excludeAllergen = (filters.excludeAllergen || "").trim().toLowerCase();
   const cat = filters.category || "";
   const subType = filters.subType || "all";
   const utensilId = filters.utensilId || "";
@@ -130,6 +149,10 @@ export function filterAndSortRecipes(recipes, filters, utensils = state.utensils
     }
 
     if (cookableToday && !checkRecipeEquipmentStatus(r, utensils).canCookMandatory) {
+      return false;
+    }
+
+    if (testedOnly && !r.tested) {
       return false;
     }
 
@@ -160,6 +183,9 @@ export function filterAndSortRecipes(recipes, filters, utensils = state.utensils
       return false;
     }
     if (technique && !(r.techniques || []).includes(technique)) return false;
+    if (excludeAllergen && (r.allergens || []).some((a) => String(a.code || "").toLowerCase() === excludeAllergen)) {
+      return false;
+    }
 
     return true;
   });
@@ -368,4 +394,103 @@ export function extractTopPantryTerms(recipes = [], limit = 8) {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"))
     .slice(0, limit)
     .map(([term]) => term);
+}
+
+export function formatAIQuotaSummary(quota) {
+  if (!quota || typeof quota.limit !== "number" || typeof quota.remaining !== "number") {
+    return {
+      badgeText: "IA FinOps: --",
+      tooltipText: "Mejorar redacción gastronómica con Gemini IA",
+      statusClass: "",
+    };
+  }
+  const limit = Math.max(0, Math.trunc(Number(quota.limit) || 0));
+  const remaining = Math.max(0, Math.trunc(Number(quota.remaining) || 0));
+  const used = Math.max(0, Math.trunc(Number(quota.used) || 0));
+  const configured = quota.configured !== false;
+  const badgeText = configured
+    ? `IA FinOps: ${remaining}/${limit} hoy`
+    : `IA FinOps: ${remaining}/${limit} (sin clave)`;
+  const tooltipText = configured
+    ? `Mejorar redacción gastronómica con Gemini IA (${remaining}/${limit} restantes hoy UTC; ${used} usadas)`
+    : `Asistencia IA sin clave MISE_AI_API_KEY configurada (${remaining}/${limit} cuota diaria UTC)`;
+  let statusClass = "is-ok";
+  if (!configured) {
+    statusClass = "is-unconfigured";
+  } else if (remaining === 0) {
+    statusClass = "is-exhausted";
+  } else if (remaining <= Math.max(1, Math.floor(limit * 0.2))) {
+    statusClass = "is-low";
+  }
+  return { badgeText, tooltipText, statusClass };
+}
+
+export function buildFefoSuggestionMap(fefoData) {
+  const map = new Map();
+  const list = fefoData && Array.isArray(fefoData.suggestions) ? fefoData.suggestions : [];
+  for (const item of list) {
+    if (item && item.recipe_id) {
+      map.set(item.recipe_id, item);
+    }
+  }
+  return map;
+}
+
+export function formatLarderFefoStatus(fefoData, { loading = false } = {}) {
+  if (loading) {
+    return { text: "Consultando Larder-Ledger...", tone: "loading" };
+  }
+  if (!fefoData) {
+    return { text: "", tone: "idle" };
+  }
+  if (!fefoData.larder_online || fefoData.degraded) {
+    return {
+      text: "Larder-Ledger sin conexión (modo despensa local)",
+      tone: "degraded",
+    };
+  }
+  const matches = Array.isArray(fefoData.suggestions) ? fefoData.suggestions : [];
+  const minCov = Number(fefoData.min_coverage_pct) || 80;
+  const hours = Number(fefoData.expiry_hours) || 48;
+  if (matches.length === 0) {
+    return {
+      text: `Sin recetas >= ${minCov}% con lote <${hours}h`,
+      tone: "empty",
+    };
+  }
+  return {
+    text: `${matches.length} recetas >= ${minCov}% con lote <${hours}h`,
+    tone: "online",
+  };
+}
+
+export function formatCookResultSummary(result) {
+  if (!result || typeof result !== "object") {
+    return { message: "Cocinado registrado.", tone: "ok" };
+  }
+  const deductions = Array.isArray(result.deductions) ? result.deductions : [];
+  const consumed = deductions.filter((d) => d.status === "consumed" || d.status === "replayed").length;
+  const insufficient = deductions.filter((d) => d.status === "skipped_insufficient_stock").length;
+  const shortId = String(result.event_id || "").slice(0, 14);
+  const replayTag = result.replayed ? " (idempotente)" : "";
+  if (!result.deduct_larder) {
+    return {
+      message: `Registrada${replayTag} · evento ${shortId} · sin descuento en Larder-Ledger`,
+      tone: "ok",
+    };
+  }
+  if (!result.larder_online) {
+    return {
+      message: `Registrada${replayTag} · evento ${shortId} · Larder-Ledger offline (pendiente)`,
+      tone: "warn",
+    };
+  }
+  const parts = [`Registrada${replayTag}`, `evento ${shortId}`, `${consumed} descontados`];
+  if (insufficient > 0) {
+    parts.push(`${insufficient} sin stock suficiente`);
+  }
+  return {
+    message: parts.join(" · "),
+    tone: insufficient > 0 ? "warn" : "ok",
+  };
 }

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mise-en-place-md"
-version = "1.1.0"
+version = "1.0.0"
 description = "Atelier Culinario — Technical Recipe & Culinary R&D Platform with PostgreSQL persistence and Vinum Pulse wine pairing bridge."
 requires-python = ">=3.12"
 dependencies = [
@@ -18,17 +18,23 @@ dependencies = [
     "psycopg[binary]>=3.2.0",
     "alembic>=1.14.0",
     "pillow>=13.0.0",
+    "httpx>=0.27.2",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
     "pytest-cov>=6.0.0",
-    "httpx>=0.27.2",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "bandit[toml]>=1.8.0",
     "types-PyYAML>=6.0.12",
+    "xenon>=0.9.3",
+    "pip-audit>=2.10.1",
+    "commitizen>=4.20.1",
+    "hypothesis>=6.170.34",
+    "schemathesis>=4.35.2",
+    "playwright>=1.66.0",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -42,7 +48,7 @@ filterwarnings = [
     # as FastAPI's TestClient delegates directly to starlette.testclient.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated:starlette.exceptions.StarletteDeprecationWarning",
 ]
-addopts = "-v --cov=app --cov-report=term-missing"
+addopts = "-v --cov=app --cov-report=term-missing --cov-fail-under=90"
 
 [tool.ruff]
 target-version = "py312"
@@ -61,3 +67,8 @@ warn_unused_ignores = true
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = ["B101"]
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version = "1.0.0"
+tag_format = "v$version"

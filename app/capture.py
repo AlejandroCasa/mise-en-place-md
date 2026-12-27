@@ -16,33 +16,32 @@ _ING_RE = re.compile(
 _STEP_RE = re.compile(r"^(?:\d+[.)]\s*|[-*•]\s*)(?P<text>.+)$")
 _TIME_RE = re.compile(r"(\d+)\s*(?:min|minutos|m)\b", re.IGNORECASE)
 _TEMP_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*°\s*[cC]?")
+_UNIT_ALIASES: dict[str, str] = {"uds": "ud", "gr": "g"}
+_SECTION_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("ingredients", ("ingrediente", "escandallo", "mise en place")),
+    ("steps", ("paso", "procedimiento", "elaboración", "preparación")),
+    ("notes", ("nota", "observación", "emplatado")),
+)
 
 
 def _parse_ingredient_line(line: str) -> Ingredient:
     """Parse a single freeform ingredient bullet into an Ingredient model."""
     cleaned = line.strip().lstrip("-*•").strip()
     match = _ING_RE.match(cleaned)
-    if match:
-        amount = float(match.group("amount").replace(",", "."))
-        unit = (match.group("unit") or "ud").lower()
-        if unit == "uds":
-            unit = "ud"
-        elif unit == "gr":
-            unit = "g"
-        name = match.group("name").strip()
-        return Ingredient(name=name, amount=amount, unit=unit)
-    return Ingredient(name=cleaned, amount=None, unit="al gusto")
+    if not match:
+        return Ingredient(name=cleaned, amount=None, unit="al gusto")
+    amount = float(match.group("amount").replace(",", "."))
+    raw_unit = (match.group("unit") or "ud").lower()
+    unit = _UNIT_ALIASES.get(raw_unit, raw_unit)
+    return Ingredient(name=match.group("name").strip(), amount=amount, unit=unit)
 
 
 def _detect_section(line_lower: str) -> str | None:
     """Detect whether a heading line introduces ingredients, steps, or notes."""
     clean = line_lower.lstrip("#").strip().rstrip(":")
-    if any(k in clean for k in ("ingrediente", "escandallo", "mise en place")):
-        return "ingredients"
-    if any(k in clean for k in ("paso", "procedimiento", "elaboración", "preparación")):
-        return "steps"
-    if any(k in clean for k in ("nota", "observación", "emplatado")):
-        return "notes"
+    for section_name, keywords in _SECTION_KEYWORDS:
+        if any(k in clean for k in keywords):
+            return section_name
     return None
 
 
@@ -73,13 +72,34 @@ def _append_classified_line(
     if section == "ingredients" or (section == "auto" and _ING_RE.match(line)):
         ingredients.append(_parse_ingredient_line(line))
         return subtitle
-    if section == "steps" or (section == "auto" and re.match(r"^\d+[.)]\s+", line)):
+    if section == "steps" or (section == "auto" and bool(re.match(r"^\d+[.)]\s+", line))):
         steps.append(_build_step_from_line(len(steps) + 1, line))
         return subtitle
     if not subtitle and not line.startswith(("-", "*", "•")):
         return line
     notes_lines.append(line.lstrip("-*•").strip())
     return subtitle
+
+
+def _fallback_ingredients(ingredients: list[Ingredient]) -> list[Ingredient]:
+    """Return parsed ingredients or a single default placeholder item."""
+    return ingredients or [Ingredient(name="Ingrediente principal", amount=100.0, unit="g")]
+
+
+def _fallback_steps(steps: list[RecipeStep]) -> list[RecipeStep]:
+    """Return parsed steps or a single placeholder step."""
+    return steps or [
+        RecipeStep(
+            order=1,
+            title="Elaboración",
+            instruction="Completar procedimiento técnico en el editor.",
+        )
+    ]
+
+
+def _total_step_duration(steps: list[RecipeStep]) -> int:
+    """Sum declared duration_minutes across recipe steps."""
+    return sum(s.duration_minutes or 0 for s in steps)
 
 
 def _build_capture_recipe(
@@ -92,16 +112,8 @@ def _build_capture_recipe(
     notes_lines: list[str],
 ) -> Recipe:
     """Assemble validated Recipe draft with sensible fallback ingredient/step."""
-    final_ingredients = ingredients or [
-        Ingredient(name="Ingrediente principal", amount=100.0, unit="g")
-    ]
-    final_steps = steps or [
-        RecipeStep(
-            order=1,
-            title="Elaboración",
-            instruction="Completar procedimiento técnico en el editor.",
-        )
-    ]
+    final_ingredients = _fallback_ingredients(ingredients)
+    final_steps = _fallback_steps(steps)
     return Recipe(
         id=slugify(title),
         title=title,
@@ -110,7 +122,7 @@ def _build_capture_recipe(
         tags=sorted(set(tags)),
         timings=Timings(
             prep_minutes=15,
-            cook_minutes=sum(s.duration_minutes or 0 for s in final_steps),
+            cook_minutes=_total_step_duration(final_steps),
             rest_minutes=0,
         ),
         ingredients=final_ingredients,
